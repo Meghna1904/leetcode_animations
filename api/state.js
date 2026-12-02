@@ -108,6 +108,9 @@ function validQuestionNotes(notes) {
   return Object.entries(notes).every(([id, note]) =>
     id.length > 0 && id.length <= 500 && isObject(note) &&
     typeof note.text === 'string' && note.text.length <= 20000 &&
+    (note.workspace === undefined || (isObject(note.workspace) && Object.entries(note.workspace).every(([key, value]) =>
+      ['understanding', 'approach', 'observations'].includes(key) && typeof value === 'string' && value.length <= 6000
+    ))) &&
     Number.isFinite(note.updatedAt) && note.updatedAt > 0
   );
 }

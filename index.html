@@ -165,6 +165,10 @@
 <!-- ══════════════════════════════════════════════════════════════
      ANIMATIONS VIEW
 ═══════════════════════════════════════════════════════════════ -->
+<div id="view-learning" class="view">
+  <main class="learning-page" id="learning-workspace"></main>
+</div>
+
 <div id="view-animations" class="view">
 
   <!-- ── Collection sub-view ──────────────────────────────────── -->
@@ -173,6 +177,10 @@
       <span class="anim-count" id="anim-count">0 saved</span>
       <button type="button" class="btn btn-accent btn-sm" id="btn-add-animation">+ Add animation</button>
     </div>
+    <section class="learning-library" aria-labelledby="learning-library-heading">
+      <h2 id="learning-library-heading">Built-in visualizations</h2>
+      <div id="learning-library-list" class="learning-library-list"></div>
+    </section>
     <div id="anim-grid"></div>
     <div class="anim-empty" id="anim-empty">
       <div>📭</div>
@@ -372,6 +380,8 @@
 
 <!-- Scripts (data first, then app) -->
 <script src="/patterns-data.js"></script>
+<script src="/learning-engines.js"></script>
+<script src="/learning-workspace.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

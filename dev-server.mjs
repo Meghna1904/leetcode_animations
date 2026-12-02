@@ -15,18 +15,12 @@ const contentTypes = {
   ".ts": "text/javascript; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
 };
-const publicFiles = new Set([
-  "lc-patterns-30.html", "app.js", "patterns-data.js",
-  "manifest.webmanifest", "apple-touch-icon.png", "favicon.ico",
-  "icons/app-192.png", "icons/app-512.png", "icons/app-maskable-512.png",
-]);
+const publicRoot = resolve(root, "public");
 
 createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url || "/", "http://localhost").pathname);
-    let relativePath = pathname === "/" ? "index.html" : pathname.slice(1);
-    if (publicFiles.has(relativePath)) relativePath = `public/${relativePath}`;
-
+    const relativePath = pathname === "/" ? "index.html" : pathname.slice(1);
     let absolutePath = resolve(root, relativePath);
     if (!absolutePath.startsWith(root + sep) && absolutePath !== resolve(root, "index.html")) {
       response.writeHead(403).end("Forbidden");
@@ -37,7 +31,12 @@ createServer(async (request, response) => {
     if (!extname(absolutePath)) absolutePath += ".ts";
 
     const extension = extname(absolutePath);
-    const file = await readFile(absolutePath);
+    const file = await readFile(absolutePath).catch(error => {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+      const publicPath = resolve(publicRoot, relativePath);
+      if (!publicPath.startsWith(publicRoot + sep) || !Object.hasOwn(contentTypes, extension) || extension === ".ts") throw error;
+      return readFile(publicPath);
+    });
     const content = extension === ".ts"
       ? stripTypeScriptTypes(file.toString("utf8"), { mode: "strip", sourceUrl: pathname })
       : file;

@@ -26,6 +26,9 @@ let topicStudyContent = loadTopicStudyContent();
 let currentStudyTopic = null;
 let questionNotes = loadQuestionNotes();
 let currentQuestionNotesId = null;
+let learningWorkspace = null;
+let currentLearningSlug = '';
+let previousLearningTab = 'today';
 let topicSearchQuery = '';
 let topicDifficultyFilter = 'all';
 let topicStatusFilter = 'all';
@@ -106,6 +109,14 @@ function saveQuestionProgress() {
 
 function questionId(pr) {
   return (pr.url || pr.name).replace(/\/$/, '').toLowerCase();
+}
+
+function questionSlug(problem) {
+  return new URL(problem.url).pathname.split('/')[2];
+}
+
+function workspaceHref(problem) {
+  return `#problem/${questionSlug(problem)}`;
 }
 
 function findQuestion(id) {
@@ -421,7 +432,7 @@ function buildPatterns() {
               <input type="checkbox" class="question-check" data-question-id="${encodeURIComponent(questionId(pr))}" aria-label="Mark ${esc(pr.name)} solved" ${questionProgress[questionId(pr)]?.completed ? 'checked' : ''}>
               <span aria-hidden="true">✓</span>
             </label>
-            <a class="question-link" href="${pr.url}" target="_blank" rel="noopener">
+            <a class="question-link" href="${workspaceHref(pr)}">
               <span class="pat-pname">${pr.name}</span>
               <span class="question-meta" data-meta-id="${encodeURIComponent(questionId(pr))}">${progressMeta(questionId(pr))}</span>
             </a>
@@ -702,9 +713,7 @@ function renderPatternMastery(pattern, parent, filters = {}) {
     const info = document.createElement('div');
     info.className = 'topic-problem-info';
     const problemName = document.createElement('a');
-    problemName.href = problem.url;
-    problemName.target = '_blank';
-    problemName.rel = 'noopener';
+    problemName.href = workspaceHref(problem);
     problemName.textContent = problem.name;
     const title = document.createElement('div');
     title.className = 'topic-problem-title';
@@ -1081,9 +1090,7 @@ function renderProgressSummary() {
     const info = document.createElement('div');
     info.className = 'review-card-info';
     const link = document.createElement('a');
-    link.href = found.problem.url;
-    link.target = '_blank';
-    link.rel = 'noopener';
+    link.href = workspaceHref(found.problem);
     link.textContent = found.problem.name;
     const details = document.createElement('span');
     const latest = latestAttempt(record);
@@ -1429,10 +1436,8 @@ function renderToday() {
       const detail = originDay ? `${found.pattern.name} · Leftover from ${displayPlanDate(originDay)}` : found.pattern.name;
       const task = createTodayTask(found.problem.name, detail);
       const link = document.createElement('a');
-      link.href = found.problem.url;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.textContent = 'Open problem';
+      link.href = workspaceHref(found.problem);
+      link.textContent = 'Open workspace';
       task.actions.appendChild(link);
       const questionEntry = allQuestionEntries().find(entry => questionId(entry.problem) === id);
       if (questionEntry) {
@@ -1481,6 +1486,9 @@ function renderToday() {
       const found = findQuestion(record.id);
       if (!found) return;
       const task = createTodayTask(found.problem.name, `${found.pattern.name} · ${dueReason(record)}`);
+      const workspace = document.createElement('a');
+      workspace.href = workspaceHref(found.problem);
+      workspace.textContent = 'Open workspace';
       const review = document.createElement('button');
       review.type = 'button';
       review.className = 'fbtn today-review-primary';
@@ -1494,7 +1502,7 @@ function renderToday() {
       move.disabled = !allowed;
       move.title = 'At most three reviews can be moved to tomorrow, and each problem can be moved twice.';
       move.addEventListener('click', () => postponeReview(record.id));
-      task.actions.append(review, move);
+      task.actions.append(workspace, review, move);
       revisionList.appendChild(task.row);
     });
   }
@@ -1524,10 +1532,8 @@ function renderToday() {
       const latest = attempts.at(-1);
       const task = createTodayTask(found.problem.name, `${found.pattern.name} · ${attempts.length} solved today · latest ${outcomeLabel(latest)}`);
       const link = document.createElement('a');
-      link.href = found.problem.url;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.textContent = 'Open problem';
+      link.href = workspaceHref(found.problem);
+      link.textContent = 'Open workspace';
       task.actions.appendChild(link);
       solvedList.appendChild(task.row);
     });
@@ -1556,9 +1562,7 @@ function renderToday() {
       const row = document.createElement('div');
       row.className = 'today-next-problem';
       const link = document.createElement('a');
-      link.href = found.problem.url;
-      link.target = '_blank';
-      link.rel = 'noopener';
+      link.href = workspaceHref(found.problem);
       link.textContent = found.problem.name;
       const date = document.createElement('span');
       date.textContent = fmtDate(when);
@@ -1591,6 +1595,7 @@ function refreshQuestionProgress() {
   renderProgressSummary();
   applyPatternGridSort();
   renderToday();
+  learningWorkspace?.refreshHistory();
 }
 
 document.getElementById('progress-form').addEventListener('submit', event => {
@@ -1777,26 +1782,37 @@ document.getElementById('problem-notes-cancel').addEventListener('click', () => 
   currentQuestionNotesId = null;
 });
 document.getElementById('problem-notes-dialog').addEventListener('cancel', () => { currentQuestionNotesId = null; });
-document.getElementById('problem-notes-form').addEventListener('submit', event => {
-  event.preventDefault();
-  if (!currentQuestionNotesId) return;
-  const text = document.getElementById('problem-notes-text').value;
+function saveQuestionNotes(id, { text, ...workspace }) {
+  const existing = questionNotes[id];
   const nextNotes = {
     ...questionNotes,
-    [currentQuestionNotesId]: { text, updatedAt: Date.now() },
+    [id]: {
+      ...existing,
+      text: text ?? existing?.text ?? '',
+      ...(Object.keys(workspace).length ? { workspace: { ...existing?.workspace, ...workspace } } : {}),
+      updatedAt: Date.now(),
+    },
   };
   try {
     localStorage.setItem(QUESTION_NOTES_KEY, JSON.stringify(nextNotes));
   } catch {
     toast('Could not save problem notes. Browser storage may be full.', true);
-    return;
+    return false;
   }
   questionNotes = nextNotes;
   localSyncVersion++;
   scheduleCloudSync();
+  renderTopicAreas();
+  return true;
+}
+
+document.getElementById('problem-notes-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!currentQuestionNotesId) return;
+  const text = document.getElementById('problem-notes-text').value;
+  if (!saveQuestionNotes(currentQuestionNotesId, { text })) return;
   document.getElementById('problem-notes-dialog').close();
   currentQuestionNotesId = null;
-  renderTopicAreas();
   toast('Problem notes saved.');
 });
 
@@ -2047,9 +2063,122 @@ document.getElementById('btn-back-player').addEventListener('click', () => {
 // TABS
 // ══════════════════════════════════════════════════════════════
 function switchTab(name) {
+  if (name !== 'learning') {
+    learningWorkspace?.dispose();
+    learningWorkspace = null;
+    currentLearningSlug = '';
+    if (location.hash.startsWith('#problem/')) history.pushState(null, '', location.pathname + location.search);
+  }
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
   if (name === 'today') renderToday();
+}
+
+function workspaceHistory(id) {
+  const record = questionProgress[id];
+  const attempts = recordAttempts(record);
+  const reviews = attempts.filter(attempt => attempt.mode === 'review');
+  const mastered = reviews.length >= 2 && reviews.slice(-2).every(attempt => outcomeLabel(attempt) === 'solved without help');
+  const due = Math.max(record?.dueAt || 0, record?.postponedUntil || 0);
+  return {
+    status: mastered ? 'Mastered' : record?.completed ? 'Solved' : 'Not solved yet',
+    due: due ? fmtDate(due) : '',
+    attempts: [...attempts].reverse().map(attempt => ({
+      kind: attempt.mode === 'review' ? 'Review' : 'Solve',
+      outcome: outcomeLabel(attempt),
+      detail: [attempt.at && fmtDate(attempt.at), attempt.minutes && `${attempt.minutes} min`, attempt.intervalDays && `${attempt.intervalDays} days to review`].filter(Boolean).join(' · '),
+    })),
+  };
+}
+
+function renderLearningRoute() {
+  const slug = location.hash.match(/^#problem\/([\w-]+)$/)?.[1];
+  if (!slug) {
+    if (currentLearningSlug) switchTab(previousLearningTab);
+    return false;
+  }
+  const entry = allQuestionEntries().find(({ problem }) => questionSlug(problem) === slug);
+  if (!entry) {
+    history.replaceState(null, '', location.pathname + location.search);
+    switchTab(previousLearningTab);
+    toast('That problem is not in the library.', true);
+    return true;
+  }
+  if (slug === currentLearningSlug) return true;
+  const from = document.querySelector('.tab-btn.active')?.dataset.tab;
+  if (from) previousLearningTab = from;
+  learningWorkspace?.dispose();
+  const { problem, pattern, ref } = entry;
+  const id = questionId(problem);
+  const root = document.getElementById('learning-workspace');
+  currentLearningSlug = slug;
+  switchTab('learning');
+  if (!globalThis.DsaLearningWorkspace) {
+    const heading = document.createElement('h1');
+    heading.textContent = problem.name;
+    const message = document.createElement('p');
+    message.textContent = 'The workspace could not load. Reload this page to try again.';
+    const link = document.createElement('a');
+    link.className = 'learning-button';
+    link.href = problem.url;
+    link.textContent = 'Solve on LeetCode ↗';
+    root.replaceChildren(heading, message, link);
+    return true;
+  }
+  learningWorkspace = DsaLearningWorkspace.mount(root, {
+    problem, pattern, definition: globalThis.DsaLearningEngines?.problems[slug],
+    getNotes: () => questionNotes[id] || {},
+    saveNotes: changes => saveQuestionNotes(id, changes),
+    getHistory: () => workspaceHistory(id),
+    logAttempt: mode => openProgressDialog(id, mode),
+    hasSavedAnimation: () => Boolean(findAnimationForQuestion(ref)),
+    openSavedAnimation: () => {
+      const animation = findAnimationForQuestion(ref);
+      if (animation) openPlayer(animation.id);
+    },
+  });
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  learningWorkspace.focus();
+  return true;
+}
+
+function buildLearningLibrary() {
+  const list = document.getElementById('learning-library-list');
+  const problems = globalThis.DsaLearningEngines?.problems;
+  if (!problems || !globalThis.DsaLearningWorkspace) {
+    const message = document.createElement('p');
+    message.className = 'learning-muted';
+    message.textContent = 'Built-in visualizations could not load. Reload this page to try again.';
+    list.append(message);
+    return;
+  }
+  const bySlug = new Map(allQuestionEntries().map(({ problem }) => [questionSlug(problem), problem]));
+  const groups = PATTERNS.filter(pattern => ['1D Dynamic Programming', '2D Dynamic Programming'].includes(pattern.name));
+  const dpSlugs = new Set(groups.flatMap(group => group.problems.map(questionSlug)));
+  const otherProblems = Object.keys(problems).filter(slug => !dpSlugs.has(slug)).map(slug => bySlug.get(slug)).filter(Boolean);
+  for (const group of [...groups, { name: 'Other visualizations', problems: otherProblems }]) {
+    const cards = document.createElement('div');
+    cards.className = 'learning-library-cards';
+    for (const problem of group.problems) {
+      const definition = problems[questionSlug(problem)];
+      if (!definition) continue;
+      const link = document.createElement('a');
+      link.href = workspaceHref(problem);
+      const name = document.createElement('strong');
+      name.textContent = problem.name;
+      const pattern = document.createElement('span');
+      pattern.textContent = definition.pattern;
+      link.append(name, pattern);
+      cards.append(link);
+    }
+    if (!cards.childElementCount) continue;
+    const section = document.createElement('section');
+    section.className = 'learning-library-group';
+    const heading = document.createElement('h3');
+    heading.textContent = group.name;
+    section.append(heading, cards);
+    list.append(section);
+  }
 }
 
 function selectProblemSearchResult(ref) {
@@ -2067,19 +2196,8 @@ function selectProblemSearchResult(ref) {
     openProgressDialog(questionId(problem), 'solve');
     return;
   }
-  switchTab('patterns');
-  const search = document.getElementById('pat-search');
-  search.value = problem.name;
-  patActiveDiff = 'all';
-  const diffButtons = document.querySelectorAll('#pat-controls > .fbtn');
-  diffButtons.forEach(button => button.classList.remove('on'));
-  diffButtons[0]?.classList.add('on');
-  patFilter();
-  const row = [...document.querySelectorAll('.pat-prow')].find(item => item.dataset.questionRef === ref);
-  if (row) {
-    row.closest('.pat-card')?.classList.add('open');
-    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
+  location.hash = workspaceHref(problem);
+  renderLearningRoute();
 }
 
 function renderProblemSearchResults() {
@@ -2191,6 +2309,7 @@ document.addEventListener('keydown', event => {
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
+window.addEventListener('hashchange', renderLearningRoute);
 
 
 // ══════════════════════════════════════════════════════════════
@@ -2493,7 +2612,8 @@ updateQuestionMatchNote(null);
 buildPatterns();
 document.getElementById('pat-sort').addEventListener('change', applyPatternGridSort);
 renderAnimCollection();
-switchTab('today');
+buildLearningLibrary();
+if (!renderLearningRoute()) switchTab('today');
 void initializeCloudSync();
 
 // init animation tab badge from existing localStorage
