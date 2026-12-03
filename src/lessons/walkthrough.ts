@@ -1,4 +1,6 @@
 import type { ExampleFrame, SceneKind, WorkedExample } from './worked-examples.ts';
+import type { StorySetting } from './story-context.ts';
+import { frameStoryScene, renderStoryPicture } from './story-scenes.ts';
 
 const namespace = 'http://www.w3.org/2000/svg';
 
@@ -143,7 +145,23 @@ function intervalScene(rows: string[][]) {
   return svg;
 }
 
-export function drawScene(scene: string, kind: SceneKind = 'board', width = 360) {
+function drawStoryCell(width: number, setting?: StorySetting) {
+  if (setting === 'station' || setting === 'vault') {
+    return svgNode('path', { d: `M5 1 H${width - 5} Q${width - 1} 1 ${width - 1} 5 V12 Q${width - 9} 16 ${width - 1} 20 V27 Q${width - 1} 31 ${width - 5} 31 H5 Q1 31 1 27 V20 Q9 16 1 12 V5 Q1 1 5 1Z`, class: 'story-cell-body' });
+  }
+  if (setting === 'route') {
+    return svgNode('rect', { width, height: 32, rx: 16, class: 'story-cell-body' });
+  }
+  if (setting === 'shelf') {
+    return svgNode('path', { d: `M5 1 H${width - 4} Q${width - 1} 1 ${width - 1} 4 V26 H5 Q-2 26 2 31 H${width - 4} V27 M5 1 Q1 1 1 5 V28`, class: 'story-cell-body' });
+  }
+  if (setting === 'desk') {
+    return svgNode('path', { d: `M2 1 H${width - 8} L${width - 1} 8 V31 H2Z`, class: 'story-cell-body' });
+  }
+  return svgNode('rect', { width, height: 32, rx: setting === 'workshop' || setting === 'market' ? 2 : 5, class: setting ? 'story-cell-body' : '' });
+}
+
+export function drawScene(scene: string, kind: SceneKind = 'board', width = 360, setting?: StorySetting) {
   const rows = scene.split(';').map(row => row.trim().split(/\s+/));
   const sceneGraphic = (kind === 'tree' ? treeScene(rows) : undefined) || coordinateScene(rows) || graphScene(rows) || intervalScene(rows);
   if (sceneGraphic) return sceneGraphic;
@@ -175,7 +193,7 @@ export function drawScene(scene: string, kind: SceneKind = 'board', width = 360)
       } else if (object === 'houses') {
         appearance.append(svgNode('polygon', { points: `${middle - 17},14 ${middle},0 ${middle + 17},14 ${middle + 13},14 ${middle + 13},32 ${middle - 13},32 ${middle - 13},14` }));
       } else if (text !== '↓' && text !== '=') {
-        appearance.append(svgNode('rect', { width, height: 32, rx: 5 }));
+        appearance.append(drawStoryCell(width, grid || text.length > 10 ? undefined : setting));
       }
       if (!['→', '←', '↔'].includes(text)) {
         const label = svgNode('text', { x: middle, y: object === 'houses' ? 20 : 17 });
@@ -245,17 +263,20 @@ export function renderTraceBoards(boards: TraceBoard[]) {
 }
 
 function accessibleScene(frame: ExampleFrame, kind?: SceneKind) {
-  const svg = drawScene(frame.scene, kind);
+  if (frame.picture) return renderStoryPicture(frame.picture, frame.scene);
+  const svg = drawScene(frame.scene, kind, 360, frame.context?.setting);
+  const alt = frame.scene.replace(/(^|[\s;])\*([^\s;])/g, '$1selected $2')
+    .replace(/(^|[\s;])!([^\s;])/g, '$1excluded $2').replaceAll('_', ' ').replaceAll(';', '. ');
+  if (frame.context && frame.chapter) return frameStoryScene(svg, alt, frame.context, frame.chapter);
   svg.removeAttribute('aria-hidden');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', frame.scene.replace(/(^|[\s;])\*([^\s;])/g, '$1selected $2')
-    .replace(/(^|[\s;])!([^\s;])/g, '$1excluded $2').replaceAll('_', ' ').replaceAll(';', '. '));
+  svg.setAttribute('aria-label', alt);
   return svg;
 }
 
 export function exampleOpening(frame: ExampleFrame, kind?: SceneKind) {
   const figure = document.createElement('figure');
-  figure.className = 'lesson-example';
+  figure.className = frame.picture || frame.context ? 'lesson-example lesson-story-example' : 'lesson-example';
   const caption = document.createElement('figcaption');
   caption.textContent = frame.explanation;
   figure.append(accessibleScene(frame, kind), caption);

@@ -363,9 +363,16 @@
         <input id="custom-problem-number" name="number" type="text" maxlength="12">
       </label>
     </div>
-    <label for="custom-problem-topic">Topic
-      <input id="custom-problem-topic" name="topic" type="text" maxlength="100" placeholder="e.g. Arrays or Dynamic Programming" required>
-    </label>
+    <label for="custom-problem-topic">Topic</label>
+    <select id="custom-problem-topic" name="topic" required>
+      <option value="">Choose a topic</option>
+      <option id="custom-problem-topic-other" value="__other_topic__">Other (enter a topic)</option>
+    </select>
+    <div class="custom-problem-fields" id="custom-problem-other-topic-field" hidden>
+      <label for="custom-problem-other-topic">Custom topic
+        <input id="custom-problem-other-topic" name="otherTopic" type="text" maxlength="100" placeholder="Enter a topic name" disabled>
+      </label>
+    </div>
     <p id="custom-problem-error" class="custom-problem-error" role="alert"></p>
     <div class="progress-dialog-actions custom-problem-actions">
       <button type="button" class="fbtn" id="custom-problem-cancel">Cancel</button>

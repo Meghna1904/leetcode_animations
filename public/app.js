@@ -2298,7 +2298,7 @@ function renderLearningRoute() {
   learningWorkspace = DsaLearningWorkspace.mount(root, {
     problem, pattern, definition: globalThis.DsaLearningEngines?.problems[slug],
     lesson: DsaLessons.get(slug),
-    example: DsaLessons.getExample(slug),
+    example: DsaLessons.getExample(slug, pattern.name),
     getLessonProgress: () => lessonProgress[slug],
     saveLessonProgress: (section, complete) => saveLessonProgress(slug, section, complete),
     getNotes: () => questionNotes[id] || {},
@@ -2462,6 +2462,45 @@ let currentCustomLink = '';
 let lastLookup = '';
 let customRating;
 const autofilledFields = new Map();
+const topicSelect = customField('topic');
+const otherTopicOption = document.getElementById('custom-problem-topic-other');
+
+function usesOtherTopic() {
+  return topicSelect.selectedOptions[0] === otherTopicOption;
+}
+
+function updateOtherTopicField() {
+  const visible = usesOtherTopic();
+  const input = customField('otherTopic');
+  document.getElementById('custom-problem-other-topic-field').hidden = !visible;
+  input.disabled = !visible;
+  input.required = visible;
+}
+
+function addTopicOption(name) {
+  const existing = [...topicSelect.options].find(option =>
+    option !== otherTopicOption && option.value.toLowerCase() === name.toLowerCase());
+  if (existing) return existing;
+  const option = document.createElement('option');
+  option.value = name;
+  option.textContent = name;
+  topicSelect.insertBefore(option, otherTopicOption);
+  return option;
+}
+
+function resetTopicOptions() {
+  for (const option of [...topicSelect.options]) {
+    if (option !== otherTopicOption && option.value) option.remove();
+  }
+  const topics = new Map();
+  for (const name of [...TOPIC_AREAS.map(area => area.name), ...Object.values(customProblems).map(problem => problem.topic)]) {
+    const key = name.toLowerCase();
+    if (!topics.has(key)) topics.set(key, name);
+  }
+  [...topics.values()].sort((first, second) => first.localeCompare(second)).forEach(addTopicOption);
+  topicSelect.value = '';
+  updateOtherTopicField();
+}
 
 function updateCustomProblemFields() {
   const parsed = DsaCustomProblems.parseProblemLink(customField('link').value);
@@ -2500,7 +2539,14 @@ function fillCustomProblemField(name, value) {
   if (!value) return;
   const field = customField(name);
   if (!field.value || field.value === autofilledFields.get(name)) {
-    field.value = String(value).slice(0, field.maxLength > 0 ? field.maxLength : undefined);
+    if (name === 'topic') {
+      const topicName = String(value).trim().slice(0, 100);
+      if (!topicName) return;
+      addTopicOption(topicName).selected = true;
+      updateOtherTopicField();
+    } else {
+      field.value = String(value).slice(0, field.maxLength > 0 ? field.maxLength : undefined);
+    }
     autofilledFields.set(name, field.value);
   }
 }
@@ -2535,7 +2581,8 @@ async function lookupCustomProblem(force = false) {
     if (parsed.platform === 'leetcode') fillCustomProblemField('number', metadata.number);
     customRating = parsed.platform === 'codeforces' ? metadata.rating : undefined;
     const rating = customRating ? `Codeforces rating: ${customRating}. ` : '';
-    const missing = !customField('name').value || !customField('topic').value || !customField('difficulty').value ||
+    const topic = usesOtherTopic() ? customField('otherTopic').value.trim() : topicSelect.value;
+    const missing = !customField('name').value || !topic || !customField('difficulty').value ||
       (parsed.platform === 'leetcode' && !customField('number').value);
     customStatus.textContent = rating + (missing ? 'Check the suggested details and fill in the remaining fields.' : 'Review the details before saving.');
   } catch {
@@ -2551,6 +2598,7 @@ function openCustomProblem(mode = 'navigate', fromSearch = false) {
   customProblemMode = mode;
   returnToProblemSearch = fromSearch;
   customForm.reset();
+  resetTopicOptions();
   activeMetadataRequest?.abort();
   activeMetadataRequest = null;
   currentCustomLink = lastLookup = '';
@@ -2597,12 +2645,18 @@ customDialog.addEventListener('cancel', event => {
   closeCustomProblem(true);
 });
 customField('platform').addEventListener('change', updateCustomProblemFields);
+topicSelect.addEventListener('change', () => {
+  autofilledFields.delete('topic');
+  updateOtherTopicField();
+  if (usesOtherTopic()) customField('otherTopic').focus();
+});
 customField('link').addEventListener('input', updateCustomProblemFields);
 customField('link').addEventListener('change', () => void lookupCustomProblem());
 customForm.addEventListener('submit', event => {
   event.preventDefault();
   try {
     const fields = Object.fromEntries(new FormData(customForm));
+    if (usesOtherTopic()) fields.topic = fields.otherTopic;
     const parsed = DsaCustomProblems.parseProblemLink(fields.link);
     if (!parsed || parsed.platform !== fields.platform) throw new Error('Enter a problem link from the selected platform.');
     const existing = existingProblemByLink(parsed);

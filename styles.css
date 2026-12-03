@@ -693,6 +693,86 @@ body {
 .lesson-example { margin: 0; min-width: 0; border: 1px solid var(--border3); border-radius: 8px; background: var(--surface); overflow: hidden; }
 .lesson-example svg { display: block; width: 100%; max-width: 560px; height: auto; margin: 10px auto; }
 .lesson-example figcaption { padding: 12px 14px; border-top: 1px solid var(--border3); color: var(--text); font-size: 15px; }
+.lesson-story-setup { border-inline-start: 2px solid var(--accent); padding-inline-start: 13px; color: #f0eddc; }
+.lesson-story-example { background: #171c23; }
+.lesson-story-example svg { width: 100%; max-width: 620px; margin: 0 auto; }
+.lesson-story-example figcaption { border-color: #343c46; background: var(--surface); }
+.story-scene { --sky: #222735; }
+.story-scene-stairs { --sky: #28263a; }
+.story-scene-bananas { --sky: #23332d; }
+.story-scene-stick { --sky: #352c29; }
+.story-scene-objects { --sky: #26313b; }
+.story-scene-books { --sky: #333044; }
+.story-scene-route { --sky: #25323d; }
+.story-scene-shelf { --sky: #303349; }
+.story-scene-workshop { --sky: #3a2e32; }
+.story-scene-market { --sky: #2c3a30; }
+.story-scene-field { --sky: #293832; }
+.story-scene-station { --sky: #273540; }
+.story-scene-desk { --sky: #333246; }
+.story-scene-vault { --sky: #3c3330; }
+.story-context-title, .story-context-chapter { font: 650 13px system-ui, sans-serif; fill: #f3ead9; text-anchor: start; dominant-baseline: central; }
+.story-context-chapter { font-size: 9px; fill: #cdd5de; }
+.story-setting-prop { fill: #e2bf87; stroke: #785c52; stroke-width: 1; stroke-linejoin: round; }
+.story-setting-detail { fill: none; stroke: #ffdf9f; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.story-setting-prop path:not(.story-setting-detail) + .story-setting-detail,
+.story-setting-prop circle + .story-setting-detail,
+.story-setting-prop rect + .story-setting-detail { stroke: #624a45; }
+.story-board-inset { fill: #171c24; stroke: #535866; stroke-opacity: .8; }
+.lesson-example-token .story-cell-body { fill: #283645; stroke: #687888; stroke-width: 1.1; }
+.story-scene-shelf .lesson-example-token .story-cell-body { fill: #48415e; }
+.story-scene-market .lesson-example-token .story-cell-body { fill: #344837; }
+.story-scene-workshop .lesson-example-token .story-cell-body { fill: #4b393a; }
+.story-scene-desk .lesson-example-token .story-cell-body { fill: #3a3b51; }
+.story-scene-vault .lesson-example-token .story-cell-body { fill: #504134; }
+.story-scene .lesson-example-token.selected .story-cell-body { fill: #384424; stroke: var(--accent); }
+.story-scene .lesson-example-token.excluded .story-cell-body { fill: #44282c; stroke: #c88c81; stroke-dasharray: 3 3; }
+.story-sky { fill: var(--sky); }
+.story-label, .story-title, .story-small, .story-success, .story-warning, .story-wood-length, .story-coin-value { font: 650 12px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; fill: #f3ead9; }
+.story-small { font-size: 9px; fill: #d5d9e0; }
+.story-title { font-size: 17px; }
+.story-success { fill: #dfff78; }
+.story-warning { fill: #ffc88b; }
+.story-moon { fill: #f8dead; }
+.story-cloud, .story-ground, .story-line { fill: none; stroke: #778493; stroke-width: 1.4; stroke-linecap: round; }
+.story-cloud { opacity: .55; stroke-dasharray: 9 5; }
+.story-building { fill: #46566f; stroke: #8c9eb3; }
+.story-building-current { fill: #566248; stroke: #dfff78; stroke-width: 1.8; }
+.story-window { fill: #f6d587; opacity: .8; }
+.story-supply { fill: #19232a; stroke: #52616d; }
+.story-ladder { stroke: #f1bd70; fill: none; stroke-width: 2.2; stroke-linecap: round; }
+.story-person-limbs { fill: none; stroke: #f5dbb7; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.story-prop-monkey > path:first-child { stroke: #a96e4d; stroke-width: 3; stroke-linecap: round; }
+.story-prop-detail { fill: none; stroke: #713f2d; stroke-width: 1.1; stroke-linecap: round; }
+.story-fruit-shine { fill: none; stroke: #fff0c2; stroke-width: 1.5; stroke-linecap: round; opacity: .8; }
+.story-coin-rim { fill: none; stroke: #92692d; }
+.story-coin-value, .story-wood-length { fill: #382418; }
+.story-water { fill: none; stroke: #a4e3eb; stroke-width: 1.2; }
+.story-stream { fill: #345c6d; }
+.story-wall, .story-active-wall { fill: none; stroke: #a3b1c4; stroke-width: 8; stroke-linecap: round; }
+.story-active-wall { stroke: #dfff78; }
+.story-wall-muted { opacity: .4; stroke-width: 3; stroke-dasharray: 4 4; }
+.story-shelf, .story-book-detail, .story-magnifier { fill: none; stroke: #ead4ac; stroke-width: 2; stroke-linecap: round; }
+.story-shelf { stroke-width: 4; }
+.story-book-detail { stroke: #593f36; opacity: .65; stroke-width: 1; }
+.story-magnifier { stroke: #dfff78; }
+.story-stair-block { fill: #59536f; stroke: #867e9e; }
+.story-stair-edge { fill: none; stroke: #d4c7ee; stroke-width: 2; }
+.story-route, .story-route-alternative { fill: none; stroke: #dfff78; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.story-route-alternative { stroke: #ddc6e0; stroke-dasharray: 3 4; opacity: .58; }
+.story-crate { fill: #526749; stroke: #8ea078; }
+.story-wood { fill: #d7a172; stroke: #f1c791; }
+.story-wood-grain { fill: none; stroke: #936846; stroke-width: 1; opacity: .75; }
+.story-cut-mark, .story-cut-made { fill: none; stroke: #4f3429; stroke-width: 1.3; stroke-dasharray: 3 2; }
+.story-cut-made { stroke: #dfff78; }
+.story-empty { fill: #28333b; stroke: #6a818e; stroke-dasharray: 3 4; }
+.story-move { animation: story-move .58s cubic-bezier(.18, .65, .32, 1) both; }
+@keyframes story-move {
+  0% { transform: translate(var(--story-from-x), var(--story-from-y)); }
+  55% { transform: translate(calc(var(--story-from-x) * .4), calc(var(--story-from-y) * .4 - 7px)); }
+  100% { transform: translate(0, 0); }
+}
+@media (prefers-reduced-motion: reduce) { .story-move { animation: none; } }
 .lesson-example-token rect, .lesson-example-token circle, .lesson-example-token polygon { fill: #242424; stroke: #5c5c5c; }
 .lesson-example-token text { fill: var(--text); font: 650 12px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
 .lesson-example-token path, .lesson-example-line { fill: none; stroke: #888; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

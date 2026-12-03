@@ -278,6 +278,9 @@ function create(options: Options) {
     const heading = node('h2', active.title);
     article.append(heading);
     if (index === 0) {
+      if (example.story) {
+        article.append(node('p', example.story, 'lesson-story-setup'));
+      }
       article.append(node('p', statement, 'lesson-intro'));
       if (!lesson) article.append(exampleOpening(example.frames[0], example.kind));
     }
