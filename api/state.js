@@ -2,9 +2,9 @@ import { getDatabase } from './_lib/database.js';
 import { hasForeignOrigin, sessionUserId, parseJsonBody } from './_lib/session.js';
 import { mergeLessonProgress, validLessonProgress } from '../shared/lesson-progress.js';
 import { mergeCustomProblems, validCustomProblems } from '../shared/custom-problems.js';
+import { maxSyncStateBytes, mergeQuestionImages, validQuestionImages } from '../shared/question-images.js';
 
-const MAX_STATE_BYTES = 4 * 1024 * 1024;
-const EMPTY_STATE = { questionProgress: {}, animations: [], deletedAnimationIds: [], dailyStudyLog: {}, dailyPracticePlan: {}, topicStudyContent: {}, questionNotes: {}, lessonProgress: {}, customProblems: {} };
+const EMPTY_STATE = { questionProgress: {}, animations: [], deletedAnimationIds: [], dailyStudyLog: {}, dailyPracticePlan: {}, topicStudyContent: {}, questionNotes: {}, questionImages: {}, lessonProgress: {}, customProblems: {} };
 const BUILTIN_MISTAKE_TYPES = ['concept', 'edge-case', 'complexity', 'implementation', 'misread'];
 let schemaReady;
 
@@ -120,6 +120,7 @@ function validQuestionNotes(notes) {
 function validateState(value) {
   if (!isObject(value) || !validProgress(value.questionProgress) || !validAnimations(value.animations) || !validDailyStudyLog(value.dailyStudyLog) || !validDailyPracticePlan(value.dailyPracticePlan) || !validTopicStudyContent(value.topicStudyContent) || !validQuestionNotes(value.questionNotes)) return false;
   if (!validLessonProgress(value.lessonProgress) || !validCustomProblems(value.customProblems)) return false;
+  if (!validQuestionImages(value.questionImages)) return false;
   const validDeletedIds = value.deletedAnimationIds === undefined ||
     (Array.isArray(value.deletedAnimationIds) && value.deletedAnimationIds.length <= 10000 && value.deletedAnimationIds.every(id => typeof id === 'string'));
   return validDeletedIds;
@@ -171,6 +172,7 @@ function mergeState(current, incoming) {
     dailyPracticePlan,
     topicStudyContent,
     questionNotes,
+    questionImages: mergeQuestionImages(current?.questionImages, incoming.questionImages),
     lessonProgress: mergeLessonProgress(current?.lessonProgress, incoming.lessonProgress),
     customProblems: mergeCustomProblems(current?.customProblems, incoming.customProblems),
   };
@@ -200,7 +202,7 @@ export default async function handler(req, res) {
 
     const body = parseJsonBody(req);
     const serialized = JSON.stringify(body.state);
-    if (Buffer.byteLength(serialized || '', 'utf8') > MAX_STATE_BYTES) {
+    if (Buffer.byteLength(serialized || '', 'utf8') > maxSyncStateBytes) {
       return res.status(413).json({ error: 'Your saved data is too large to sync in one request.' });
     }
     if (!validateState(body.state)) return res.status(400).json({ error: 'The sync data is invalid.' });
@@ -209,10 +211,14 @@ export default async function handler(req, res) {
     for (let attempt = 0; attempt < 5; attempt++) {
       const [row] = await sql`SELECT state FROM dsa_hub_user_sync_state WHERE id = ${userId} LIMIT 1`;
       const merged = mergeState(row?.state || EMPTY_STATE, body.state);
+      const serializedMerged = JSON.stringify(merged);
+      if (Buffer.byteLength(serializedMerged, 'utf8') > maxSyncStateBytes) {
+        return res.status(413).json({ error: 'Your combined saved data is too large to sync. Remove media to free up space.' });
+      }
       const previous = row ? JSON.stringify(row.state) : null;
       const [saved] = await sql`
         INSERT INTO dsa_hub_user_sync_state (id, state, updated_at)
-        VALUES (${userId}, ${JSON.stringify(merged)}::jsonb, now())
+        VALUES (${userId}, ${serializedMerged}::jsonb, now())
         ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()
         WHERE dsa_hub_user_sync_state.state = ${previous}::jsonb
         RETURNING state, updated_at

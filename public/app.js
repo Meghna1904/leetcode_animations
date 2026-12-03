@@ -9,6 +9,7 @@ const DAILY_STUDY_LOG_KEY = 'dsa_daily_study_log_v1';
 const DAILY_PRACTICE_PLAN_KEY = 'dsa_daily_practice_plan_v1';
 const TOPIC_STUDY_KEY = 'dsa_topic_study_content_v1';
 const QUESTION_NOTES_KEY = 'dsa_question_notes_v1';
+const QUESTION_IMAGES_KEY = 'dsa_question_images_v1';
 const LESSON_PROGRESS_KEY = 'dsa_lesson_progress_v1';
 const CUSTOM_PROBLEMS_KEY = 'dsa_custom_problems_v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -27,6 +28,7 @@ let localSyncVersion = 0;
 let topicStudyContent = loadTopicStudyContent();
 let currentStudyTopic = null;
 let questionNotes = loadQuestionNotes();
+let questionImages = loadQuestionImages();
 let lessonProgress = loadLessonProgress();
 let customProblems = loadCustomProblems();
 const customProblemPattern = { name: 'Custom Problems', trig: 'Problems you added', inv: '', problems: [] };
@@ -132,6 +134,83 @@ function loadQuestionNotes() {
     const saved = JSON.parse(localStorage.getItem(QUESTION_NOTES_KEY) || '{}');
     return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
   } catch { return {}; }
+}
+
+function loadQuestionImages() {
+  try {
+    const images = JSON.parse(localStorage.getItem(QUESTION_IMAGES_KEY) || '{}');
+    return DsaQuestionImages.validQuestionImages(images) ? images : {};
+  } catch {
+    return {};
+  }
+}
+
+function imagesForQuestion(id) {
+  return Object.values(questionImages).filter(image => image.questionId === id && !image.deleted)
+    .sort((first, second) => first.updatedAt - second.updatedAt);
+}
+
+function refreshQuestionImages() {
+  modalQuestionImages.refresh();
+  learningWorkspace?.refreshImages();
+}
+
+function storeQuestionImages(next) {
+  localStorage.setItem(QUESTION_IMAGES_KEY, JSON.stringify(next));
+  questionImages = next;
+  localSyncVersion++;
+  scheduleCloudSync();
+  refreshQuestionImages();
+}
+
+function questionImageOptions(getId) {
+  return {
+    list: () => imagesForQuestion(getId()),
+    add: async files => {
+      const questionId = getId();
+      if (!questionId) return 0;
+      const account = localStorage.getItem(SYNC_ACCOUNT_KEY);
+      const additions = {};
+      for (const file of files) {
+        if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type)) throw new Error('Use a PNG, JPEG, WebP, or GIF image.');
+        const id = globalThis.crypto?.randomUUID?.() || genId();
+        additions[id] = {
+          id, questionId, src: await DsaQuestionImages.encodeImage(file),
+          name: (file.name || 'Pasted image').slice(0, 160), updatedAt: Date.now(),
+        };
+      }
+      const activeAccount = localStorage.getItem(SYNC_ACCOUNT_KEY);
+      if (account && account !== activeAccount) throw new Error('The active account changed. Paste the image again to save it.');
+      if (!DsaQuestionImages.validQuestionImages(additions)) throw new Error('Could not save this image format.');
+      const latest = DsaQuestionImages.mergeQuestionImages(questionImages, loadQuestionImages());
+      const next = DsaQuestionImages.mergeQuestionImages(latest, additions);
+      const serialized = JSON.stringify({ ...currentCloudState(), questionImages: next });
+      if (new Blob([serialized]).size > DsaQuestionImages.maxSyncStateBytes) {
+        throw new Error('There is not enough sync storage for these images. Try fewer or smaller images.');
+      }
+      try {
+        storeQuestionImages(next);
+      } catch {
+        throw new Error('Browser storage is full or unavailable. The images were not saved.');
+      }
+      return files.length;
+    },
+    remove: id => {
+      const latest = DsaQuestionImages.mergeQuestionImages(questionImages, loadQuestionImages());
+      const image = latest[id];
+      if (!image || image.deleted || image.questionId !== getId()) return false;
+      try {
+        storeQuestionImages({
+          ...latest,
+          [id]: { id, questionId: image.questionId, deleted: true, updatedAt: Math.max(Date.now(), image.updatedAt + 1) },
+        });
+        return true;
+      } catch {
+        toast('Could not remove this image from browser storage.', true);
+        return false;
+      }
+    },
+  };
 }
 
 function localDayStart(timestamp = Date.now()) {
@@ -319,7 +398,7 @@ function matchAnimationToQuestion(title, html) {
     const url = entry.problem.url.toLowerCase().replace(/\/$/, '');
     return url && source.includes(url);
   });
-  const uniqueUrlMatches = [...new Map(urlMatches.map(entry => [entry.ref, entry])).values()];
+  const uniqueUrlMatches = [...new Map(urlMatches.map(entry => [questionId(entry.problem), entry])).values()];
   if (uniqueUrlMatches.length === 1) return uniqueUrlMatches[0];
   if (uniqueUrlMatches.length > 1) return null;
 
@@ -334,7 +413,7 @@ function matchAnimationToQuestion(title, html) {
     const slug = normalizeQuestionText(new URL(entry.problem.url).pathname.split('/').filter(Boolean).pop());
     return candidates.includes(name) || candidates.includes(slug);
   });
-  const uniqueMatches = [...new Map(matched.map(entry => [entry.ref, entry])).values()];
+  const uniqueMatches = [...new Map(matched.map(entry => [questionId(entry.problem), entry])).values()];
   return uniqueMatches.length === 1 ? uniqueMatches[0] : null;
 }
 
@@ -348,15 +427,18 @@ function getAnimationQuestionMatch(animation) {
 
 let animationMatchCache = null;
 
-function findAnimationForQuestion(ref) {
+function animationsForQuestion(id) {
   if (!animationMatchCache) {
     animationMatchCache = new Map();
     loadAnimations().forEach(animation => {
       const match = getAnimationQuestionMatch(animation);
-      if (match) animationMatchCache.set(match.ref, animation);
+      if (!match) return;
+      const key = questionId(match.problem);
+      if (!animationMatchCache.has(key)) animationMatchCache.set(key, []);
+      animationMatchCache.get(key).push(animation);
     });
   }
-  return animationMatchCache.get(ref);
+  return animationMatchCache.get(id) || [];
 }
 
 function fillQuestionOptions() {
@@ -471,21 +553,18 @@ function refreshQuestionAnimationButtons() {
   document.querySelectorAll('.pat-prow').forEach(row => {
     row.querySelector('.question-animation-actions')?.remove();
     const ref = row.dataset.questionRef;
-    const animation = findAnimationForQuestion(ref);
+    const problem = getQuestionFromRef(ref)?.problem;
+    const saved = problem ? animationsForQuestion(questionId(problem)) : [];
     const problemName = row.querySelector('.pat-pname').textContent;
     const actions = document.createElement('div');
     actions.className = 'question-animation-actions';
-    if (animation) {
-      const play = document.createElement('button');
-      play.type = 'button';
+    if (saved.length) {
+      const play = document.createElement('a');
       play.className = 'question-animation';
       play.textContent = '▶';
-      play.title = `Open animation: ${animation.title}`;
-      play.setAttribute('aria-label', `Open animation for ${problemName}`);
-      play.addEventListener('click', event => {
-        event.stopPropagation();
-        openPlayer(animation.id);
-      });
+      play.href = `${workspaceHref(problem)}/visualize`;
+      play.title = `${saved.length} saved animation${saved.length === 1 ? '' : 's'}`;
+      play.setAttribute('aria-label', `View saved animations for ${problemName}`);
       actions.appendChild(play);
     }
     const add = document.createElement('button');
@@ -925,6 +1004,7 @@ function openProblemNotes(questionIdValue, problemName) {
   currentQuestionNotesId = questionIdValue;
   document.getElementById('problem-notes-title').textContent = `${problemName} notes`;
   document.getElementById('problem-notes-text').value = questionNotes[questionIdValue]?.text || '';
+  modalQuestionImages.refresh();
   document.getElementById('problem-notes-dialog').showModal();
 }
 
@@ -1796,54 +1876,21 @@ document.getElementById('topic-study-html').addEventListener('input', event => {
 });
 async function insertTopicStudyImage(file) {
   if (!file) return;
-  if (!file.type.startsWith('image/')) {
-    toast('Choose an image file.', true);
-    return;
-  }
-  let imageBlob = file;
-  if (file.size > 512 * 1024) {
-    try {
-      const bitmap = await createImageBitmap(file);
-      let scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-      let quality = 0.84;
-      for (let attempt = 0; attempt < 12; attempt++) {
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-        canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', quality));
-        if (!blob) break;
-        imageBlob = blob;
-        if (blob.size <= 512 * 1024) break;
-        if (quality > 0.56) quality -= 0.1;
-        else {
-          scale *= 0.8;
-          quality = 0.84;
-        }
-      }
-      bitmap.close();
-    } catch {
-      toast('Could not resize that image. Try a smaller image file.', true);
-      return;
-    }
-  }
-  if (imageBlob.size > 512 * 1024) {
-    toast('Could not compress that image below the storage limit. Try a smaller image.', true);
-    return;
-  }
-  const reader = new FileReader();
-  reader.addEventListener('load', () => {
+  const topic = currentStudyTopic;
+  try {
+    const src = await DsaQuestionImages.encodeImage(file, 512 * 1024);
+    if (topic !== currentStudyTopic) return;
     const html = document.getElementById('topic-study-html');
-    const image = `<img src="${reader.result}" alt="Study image" style="max-width:100%;height:auto">`;
+    const image = `<img src="${src}" alt="Study image" style="max-width:100%;height:auto">`;
     if (html.value.length + image.length > 1_500_000) {
       toast('This topic’s HTML is too large to add another image.', true);
       return;
     }
     html.setRangeText(image, html.selectionStart, html.selectionEnd, 'end');
     html.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  reader.addEventListener('error', () => toast('Could not read that image.', true));
-  reader.readAsDataURL(imageBlob);
+  } catch (error) {
+    toast(error.message || 'Could not read that image.', true);
+  }
 }
 document.getElementById('topic-study-html').addEventListener('paste', event => {
   const imageItem = [...(event.clipboardData?.items || [])].find(item => item.type.startsWith('image/'));
@@ -1893,6 +1940,10 @@ document.getElementById('problem-notes-cancel').addEventListener('click', () => 
   currentQuestionNotesId = null;
 });
 document.getElementById('problem-notes-dialog').addEventListener('cancel', () => { currentQuestionNotesId = null; });
+const modalQuestionImages = DsaQuestionImages.createGallery(
+  document.getElementById('problem-notes-form'), questionImageOptions(() => currentQuestionNotesId)
+);
+document.getElementById('problem-notes-images').append(modalQuestionImages.root);
 function saveQuestionNotes(id, { text, ...workspace }) {
   const existing = questionNotes[id];
   const nextNotes = {
@@ -1993,14 +2044,15 @@ function renderAnimCollection() {
     const card = document.createElement('div');
     card.className = 'anim-card';
     const match = getAnimationQuestionMatch(a);
+    const platform = match?.problem.platform ? DsaCustomProblems.platforms[match.problem.platform] : 'LeetCode';
     card.innerHTML = `
       <div class="anim-card-num">#${String(i + 1).padStart(3, '0')}</div>
       <div class="anim-card-title">${esc(a.title)}</div>
       ${a.desc ? `<div class="anim-card-desc">${esc(a.desc)}</div>` : ''}
-      ${match ? `<div class="anim-card-related">Pattern ${String(match.patternIndex + 1).padStart(2, '0')} · Q${String(match.problemIndex + 1).padStart(2, '0')} · ${esc(match.problem.name)} <a class="anim-card-lc" href="${match.problem.url}" target="_blank" rel="noopener">LeetCode ↗</a></div>` : ''}
+      ${match ? `<div class="anim-card-related"><a class="anim-card-lc" href="${workspaceHref(match.problem)}/visualize">${esc(match.problem.name)}</a> · ${platform}</div>` : ''}
       <div class="anim-card-footer">
         <span class="anim-card-date">${fmtDate(a.ts)}</span>
-        <button class="btn btn-danger" data-id="${a.id}" title="Delete">✕ delete</button>
+        <button type="button" class="btn btn-danger" title="Delete">✕ delete</button>
       </div>`;
 
     card.addEventListener('click', (e) => {
@@ -2026,10 +2078,9 @@ function openPlayer(id) {
     const position = document.createElement('span');
     position.textContent = `Pattern ${String(match.patternIndex + 1).padStart(2, '0')} · Q${String(match.problemIndex + 1).padStart(2, '0')}`;
     const link = document.createElement('a');
-    link.href = match.problem.url;
-    link.target = '_blank';
-    link.rel = 'noopener';
-    link.textContent = 'LeetCode ↗';
+    link.href = `${workspaceHref(match.problem)}/visualize`;
+    link.textContent = match.problem.name;
+    link.addEventListener('click', () => showAnimView('collection'));
     related.append(position, link);
   }
 
@@ -2054,6 +2105,8 @@ function deleteAnim(id) {
   saveAnimations(updated);
   animationMatchCache = null;
   renderAnimCollection();
+  refreshQuestionAnimationButtons();
+  learningWorkspace?.refreshAnimations();
   toast('Animation removed.');
 }
 
@@ -2066,6 +2119,7 @@ const fileInput   = document.getElementById('anim-file');
 const dropZone    = document.getElementById('anim-dropzone');
 const badgeLoaded = document.getElementById('badge-loaded');
 const questionSelect = document.getElementById('anim-question');
+let animationReturnHref = '';
 
 document.getElementById('btn-add-animation').addEventListener('click', () => startAnimationForQuestion());
 
@@ -2160,10 +2214,10 @@ addForm.addEventListener('submit', (e) => {
   updateQuestionMatchNote(null);
   renderAnimCollection();
   refreshQuestionAnimationButtons();
-  showAnimView('collection');
+  finishAnimationForm();
 });
 
-document.getElementById('anim-cancel').addEventListener('click', () => showAnimView('collection'));
+document.getElementById('anim-cancel').addEventListener('click', finishAnimationForm);
 document.getElementById('btn-back-player').addEventListener('click', () => {
   showAnimView('collection');
   renderAnimCollection();
@@ -2203,11 +2257,13 @@ function workspaceHistory(id) {
 }
 
 function renderLearningRoute() {
-  const slug = location.hash.match(/^#problem\/([\w-]+)$/)?.[1];
-  if (!slug) {
+  const route = location.hash.match(/^#problem\/([\w-]+)(?:\/(visualize))?$/);
+  if (!route) {
     if (currentLearningSlug) switchTab(previousLearningTab);
     return false;
   }
+  const [, slug, view] = route;
+  const initialPanel = view === 'visualize' ? 'Visualize' : undefined;
   const entry = allQuestionEntries().find(({ problem }) => questionSlug(problem) === slug);
   if (!entry) {
     history.replaceState(null, '', location.pathname + location.search);
@@ -2215,7 +2271,10 @@ function renderLearningRoute() {
     toast('That problem is not in the library.', true);
     return true;
   }
-  if (slug === currentLearningSlug) return true;
+  if (slug === currentLearningSlug) {
+    if (initialPanel) learningWorkspace?.show(initialPanel);
+    return true;
+  }
   const from = document.querySelector('.tab-btn.active')?.dataset.tab;
   if (from) previousLearningTab = from;
   learningWorkspace?.dispose();
@@ -2239,17 +2298,17 @@ function renderLearningRoute() {
   learningWorkspace = DsaLearningWorkspace.mount(root, {
     problem, pattern, definition: globalThis.DsaLearningEngines?.problems[slug],
     lesson: DsaLessons.get(slug),
+    example: DsaLessons.getExample(slug),
     getLessonProgress: () => lessonProgress[slug],
     saveLessonProgress: (section, complete) => saveLessonProgress(slug, section, complete),
     getNotes: () => questionNotes[id] || {},
     saveNotes: changes => saveQuestionNotes(id, changes),
+    imageOptions: questionImageOptions(() => id),
     getHistory: () => workspaceHistory(id),
     logAttempt: mode => openProgressDialog(id, mode),
-    hasSavedAnimation: () => Boolean(findAnimationForQuestion(ref)),
-    openSavedAnimation: () => {
-      const animation = findAnimationForQuestion(ref);
-      if (animation) openPlayer(animation.id);
-    },
+    initialPanel,
+    listAnimations: () => animationsForQuestion(id),
+    addAnimation: () => startAnimationForQuestion(ref, `${workspaceHref(problem)}/visualize`),
   });
   window.scrollTo({ top: 0, behavior: 'instant' });
   learningWorkspace.focus();
@@ -2258,40 +2317,47 @@ function renderLearningRoute() {
 
 function buildLearningLibrary() {
   const list = document.getElementById('learning-library-list');
-  const problems = globalThis.DsaLearningEngines?.problems;
-  if (!problems || !globalThis.DsaLearningWorkspace) {
+  const engines = globalThis.DsaLearningEngines?.problems || {};
+  if (!globalThis.DsaLearningWorkspace) {
     const message = document.createElement('p');
     message.className = 'learning-muted';
     message.textContent = 'Built-in visualizations could not load. Reload this page to try again.';
     list.append(message);
     return;
   }
-  const bySlug = new Map(allQuestionEntries().map(({ problem }) => [questionSlug(problem), problem]));
-  const groups = PATTERNS.filter(pattern => ['1D Dynamic Programming', '2D Dynamic Programming'].includes(pattern.name));
-  const dpSlugs = new Set(groups.flatMap(group => group.problems.map(questionSlug)));
-  const otherProblems = Object.keys(problems).filter(slug => !dpSlugs.has(slug)).map(slug => bySlug.get(slug)).filter(Boolean);
-  for (const group of [...groups, { name: 'Other visualizations', problems: otherProblems }]) {
-    const cards = document.createElement('div');
-    cards.className = 'learning-library-cards';
-    for (const problem of group.problems) {
+  const seen = new Set();
+  for (const group of PATTERNS) {
+    const available = group.problems.filter(problem => {
       const slug = questionSlug(problem);
-      const definition = problems[slug];
-      if (!definition) continue;
-      const link = document.createElement('a');
-      link.href = workspaceHref(problem);
-      const name = document.createElement('strong');
-      name.textContent = problem.name;
-      const pattern = document.createElement('span');
-      pattern.textContent = DsaLessons.get(slug) ? `${definition.pattern} · Guided lesson` : definition.pattern;
-      link.append(name, pattern);
-      cards.append(link);
-    }
-    if (!cards.childElementCount) continue;
-    const section = document.createElement('section');
+      if (seen.has(slug) || !DsaLessons.getExample(slug)) return false;
+      seen.add(slug);
+      return true;
+    });
+    if (!available.length) continue;
+    const section = document.createElement('details');
     section.className = 'learning-library-group';
-    const heading = document.createElement('h3');
-    heading.textContent = group.name;
-    section.append(heading, cards);
+    const heading = document.createElement('summary');
+    heading.textContent = `${group.name} (${available.length})`;
+    section.append(heading);
+    section.addEventListener('toggle', () => {
+      if (!section.open || section.childElementCount > 1) return;
+      const cards = document.createElement('div');
+      cards.className = 'learning-library-cards';
+      for (const problem of available) {
+        const link = document.createElement('a');
+        link.href = `${workspaceHref(problem)}/visualize`;
+        const name = document.createElement('strong');
+        name.textContent = problem.name;
+        link.append(name);
+        if (engines[questionSlug(problem)]) {
+          const note = document.createElement('span');
+          note.textContent = 'Supports custom inputs';
+          link.append(note);
+        }
+        cards.append(link);
+      }
+      section.append(cards);
+    });
     list.append(section);
   }
 }
@@ -2551,9 +2617,10 @@ customForm.addEventListener('submit', event => {
   }
 });
 
-function startAnimationForQuestion(ref = '') {
+function startAnimationForQuestion(ref = '', returnHref = '') {
   const match = ref ? getQuestionFromRef(ref) : null;
   if (ref && !match) return;
+  animationReturnHref = returnHref;
   addForm.reset();
   fileInput.value = '';
   badgeLoaded.textContent = '';
@@ -2565,6 +2632,16 @@ function startAnimationForQuestion(ref = '') {
   questionMatchWasChosen = Boolean(match);
   updateQuestionMatchNote(match);
   document.getElementById('anim-title').focus();
+}
+
+function finishAnimationForm() {
+  const href = animationReturnHref;
+  animationReturnHref = '';
+  showAnimView('collection');
+  if (href) {
+    location.hash = href;
+    renderLearningRoute();
+  }
 }
 
 const problemSearchInput = document.getElementById('problem-search-input');
@@ -2625,6 +2702,7 @@ function currentCloudState() {
     dailyPracticePlan: loadDailyPracticePlan(),
     topicStudyContent,
     questionNotes,
+    questionImages,
     lessonProgress,
     customProblems,
   };
@@ -2641,11 +2719,14 @@ function activateLocalSyncAccount(username) {
     localStorage.removeItem(DAILY_PRACTICE_PLAN_KEY);
     localStorage.removeItem(TOPIC_STUDY_KEY);
     localStorage.removeItem(QUESTION_NOTES_KEY);
+    localStorage.removeItem(QUESTION_IMAGES_KEY);
     localStorage.removeItem(LESSON_PROGRESS_KEY);
     localStorage.removeItem(CUSTOM_PROBLEMS_KEY);
     questionProgress = {};
     topicStudyContent = {};
     questionNotes = {};
+    questionImages = {};
+    refreshQuestionImages();
     lessonProgress = {};
     if (Object.keys(customProblems).length) {
       customProblems = {};
@@ -2694,7 +2775,8 @@ function mergeCloudStates(remote, local) {
   }
   const lessonProgress = DsaLessons.mergeLessonProgress(remote.lessonProgress, local.lessonProgress);
   const customProblems = DsaCustomProblems.mergeCustomProblems(remote.customProblems, local.customProblems);
-  return { questionProgress, animations: [...animationsById.values()], deletedAnimationIds: [...deletedAnimationIds], dailyStudyLog, dailyPracticePlan, topicStudyContent, questionNotes, lessonProgress, customProblems };
+  const questionImages = DsaQuestionImages.mergeQuestionImages(remote.questionImages, local.questionImages);
+  return { questionProgress, animations: [...animationsById.values()], deletedAnimationIds: [...deletedAnimationIds], dailyStudyLog, dailyPracticePlan, topicStudyContent, questionNotes, questionImages, lessonProgress, customProblems };
 }
 
 function stableJson(value) {
@@ -2716,6 +2798,10 @@ function applyCloudState(state) {
   localStorage.setItem(TOPIC_STUDY_KEY, JSON.stringify(topicStudyContent));
   questionNotes = state.questionNotes || {};
   localStorage.setItem(QUESTION_NOTES_KEY, JSON.stringify(questionNotes));
+  const nextImages = DsaQuestionImages.mergeQuestionImages(questionImages, state.questionImages);
+  const imagesChanged = stableJson(nextImages) !== stableJson(questionImages);
+  questionImages = nextImages;
+  localStorage.setItem(QUESTION_IMAGES_KEY, JSON.stringify(questionImages));
   lessonProgress = state.lessonProgress || {};
   localStorage.setItem(LESSON_PROGRESS_KEY, JSON.stringify(lessonProgress));
   const nextCustomProblems = DsaCustomProblems.mergeCustomProblems(customProblems, state.customProblems);
@@ -2729,6 +2815,8 @@ function applyCloudState(state) {
   else refreshQuestionProgress();
   renderAnimCollection();
   refreshQuestionAnimationButtons();
+  learningWorkspace?.refreshAnimations();
+  if (imagesChanged) refreshQuestionImages();
 }
 
 function setCloudStatus(text) {

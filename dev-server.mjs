@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
@@ -6,7 +7,10 @@ import { stripTypeScriptTypes } from "node:module";
 import problemMetadata from "./api/problem-metadata.js";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
-const port = Number(process.env.PORT || 4173);
+const host = "127.0.0.1";
+const defaultPort = 4173;
+const configuredPort = process.env.PORT;
+const port = Number(configuredPort || defaultPort);
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -18,7 +22,7 @@ const contentTypes = {
 };
 const publicRoot = resolve(root, "public");
 
-createServer(async (request, response) => {
+const server = createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url || "/", "http://localhost").pathname);
     if (pathname === "/api/problem-metadata") return await problemMetadata(request, response);
@@ -53,7 +57,25 @@ createServer(async (request, response) => {
     response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     response.end("Not found");
   }
-}).listen(port, "127.0.0.1", () => {
-  console.log(`DSA Animations is running at http://127.0.0.1:${port}`);
 });
 
+async function listen(portNumber) {
+  server.listen(portNumber, host);
+  await once(server, "listening");
+}
+
+try {
+  try {
+    await listen(port);
+  } catch (error) {
+    if (error.code !== "EADDRINUSE" || configuredPort) throw error;
+    console.log(`Port ${defaultPort} is busy. Starting on an available port.`);
+    await listen(0);
+  }
+  console.log(`DSA Hub is running at http://${host}:${server.address().port}`);
+} catch (error) {
+  console.error(error.code === "EADDRINUSE"
+    ? `Port ${port} is already in use. Choose another PORT or stop the server using it.`
+    : `Could not start DSA Hub: ${error.message}`);
+  process.exitCode = 1;
+}

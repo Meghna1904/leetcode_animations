@@ -186,15 +186,15 @@
       <span class="anim-count" id="anim-count">0 saved</span>
       <button type="button" class="btn btn-accent btn-sm" id="btn-add-animation">+ Add animation</button>
     </div>
-    <section class="learning-library" aria-labelledby="learning-library-heading">
-      <h2 id="learning-library-heading">Built-in lessons and visualizations</h2>
-      <div id="learning-library-list" class="learning-library-list"></div>
-    </section>
     <div id="anim-grid"></div>
     <div class="anim-empty" id="anim-empty">
       <div>📭</div>
-      <p>Use <strong>Add animation</strong> above, or add one from a problem row to link its question automatically.</p>
+      <p>Use <strong>Add animation</strong> above or from a problem’s <strong>Visualize</strong> tab.</p>
     </div>
+    <section class="learning-library" aria-labelledby="learning-library-heading">
+      <h2 id="learning-library-heading">Built-in visualizations</h2>
+      <div id="learning-library-list" class="learning-library-list"></div>
+    </section>
   </div>
 
   <!-- ── Player sub-view ──────────────────────────────────────── -->
@@ -217,7 +217,7 @@
     <div id="anim-view-add-inner">
 
       <div class="form-title">Add an <span>Animation</span></div>
-      <div class="form-sub">// paste or upload your Claude-generated HTML file</div>
+      <div class="form-sub">Paste animation HTML or upload an HTML file.</div>
 
       <form id="anim-add-form" novalidate>
 
@@ -237,7 +237,7 @@
         <div class="form-group">
           <label for="anim-question">Related question <small style="color:var(--muted);text-transform:none">(optional)</small></label>
           <select id="anim-question" class="question-select">
-            <option value="">Auto-match from title or LeetCode link</option>
+            <option value="">Auto-match from title or problem link</option>
           </select>
           <div id="anim-question-match" class="question-match-note" aria-live="polite"></div>
         </div>
@@ -397,12 +397,13 @@
   </form>
 </dialog>
 
-<dialog id="problem-notes-dialog" class="progress-dialog">
+<dialog id="problem-notes-dialog" class="progress-dialog problem-notes-dialog" aria-labelledby="problem-notes-title">
   <form id="problem-notes-form">
     <div class="review-kicker">PROBLEM NOTES</div>
     <h2 id="problem-notes-title">Problem notes</h2>
     <p class="progress-problem-title">These notes are saved with this problem and sync with your account.</p>
-    <textarea id="problem-notes-text" maxlength="20000" rows="8" placeholder="Write an approach, edge case, or reminder…"></textarea>
+    <textarea id="problem-notes-text" maxlength="20000" rows="8" aria-label="Problem notes" placeholder="Write an approach, edge case, or reminder…"></textarea>
+    <div id="problem-notes-images"></div>
     <div class="progress-dialog-actions">
       <button type="button" class="fbtn" id="problem-notes-cancel">Cancel</button>
       <button type="submit" class="fbtn on">Save notes</button>

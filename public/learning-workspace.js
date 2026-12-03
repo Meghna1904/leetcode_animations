@@ -56,9 +56,9 @@ globalThis.DsaLearningWorkspace = (() => {
 
   function stateLegend() {
     const legend = element('ul', 'learning-legend');
-    for (const [role, label] of [['input-value', 'Input'], ['current', 'Current cell'], ['related', 'Dependencies'], ['computed', 'Computed'], ['pending', 'Pending']]) {
+    for (const [role, label] of [['current', 'Current cell'], ['dependency', 'Dependency'], ['visited', 'Visited']]) {
       const item = element('li', '', label);
-      const swatch = element('span', `learning-value learning-${role}`);
+      const swatch = element('span', `learning-svg-key learning-svg-key-${role}`);
       swatch.setAttribute('aria-hidden', 'true');
       item.prepend(swatch);
       legend.append(item);
@@ -75,7 +75,8 @@ globalThis.DsaLearningWorkspace = (() => {
   }
 
   function mount(root, options) {
-    const { problem, pattern, definition, lesson, getLessonProgress, saveLessonProgress, getNotes, saveNotes, getHistory, logAttempt, openSavedAnimation, hasSavedAnimation } = options;
+    const { problem, pattern, definition, lesson, example, getLessonProgress, saveLessonProgress, getNotes, saveNotes,
+      getHistory, logAttempt, listAnimations, addAnimation, imageOptions, initialPanel } = options;
     const number = problem.number || definition?.number;
     const title = number ? `${number}. ${problem.name}` : problem.name;
     const heading = element('h1', '', title);
@@ -119,7 +120,7 @@ globalThis.DsaLearningWorkspace = (() => {
 
     const draft = {};
     let revealed = false;
-    let independent = Boolean(lesson && getMode() === 'independent');
+    let independent = Boolean(example && getMode() === 'independent');
     classificationLabel.hidden = independent;
     let independentTraceRevealed = false;
     const canShowTrace = () => independent ? independentTraceRevealed : revealed;
@@ -127,8 +128,8 @@ globalThis.DsaLearningWorkspace = (() => {
       show(name);
       tabs[panels.indexOf(name)].focus();
     };
-    const tutorial = lesson && DsaLessons.create({
-      lesson, initialMode: independent ? 'independent' : 'guided', getProgress: getLessonProgress, saveProgress: saveLessonProgress,
+    const tutorial = example && DsaLessons.create({
+      lesson, example, initialMode: independent ? 'independent' : 'guided', getProgress: getLessonProgress, saveProgress: saveLessonProgress,
       setMode: mode => {
         independent = mode === 'independent';
         independentTraceRevealed = false;
@@ -140,10 +141,14 @@ globalThis.DsaLearningWorkspace = (() => {
         else revealed = true;
         moveTo('Visualize');
       },
+      tryInput: definition ? root => algorithmTrace(root, true) : undefined,
+      stopInput: () => stop(),
     });
     let trace = definition?.run(new Map(definition.fields.map(field => [field.name, String(field.value)])));
     let inputs = new Map(definition?.fields.map(field => [field.name, String(field.value)]));
     let activePanel = '';
+    let refreshSavedAnimations;
+    let refreshImages;
     let step = 0;
     let practiceStep = 0;
     let practiceAnswer = '';
@@ -160,7 +165,7 @@ globalThis.DsaLearningWorkspace = (() => {
     solveLink.target = '_blank';
     solveLink.rel = 'noopener';
 
-    function notesForm(fields, message) {
+    function notesForm(fields, message, withImages = false) {
       const form = element('form', 'learning-form');
       const note = getNotes();
       if (message) form.append(element('p', 'learning-muted', message));
@@ -182,6 +187,11 @@ globalThis.DsaLearningWorkspace = (() => {
       status.setAttribute('role', 'status');
       const actions = element('div', 'learning-actions');
       actions.append(save, status);
+      if (withImages) {
+        const gallery = DsaQuestionImages.createGallery(form, imageOptions);
+        form.append(gallery.root);
+        refreshImages = gallery.refresh;
+      }
       form.append(actions);
       form.addEventListener('submit', event => {
         event.preventDefault();
@@ -203,7 +213,7 @@ globalThis.DsaLearningWorkspace = (() => {
 
     function overview() {
       panel.append(element('h2', '', 'Problem-solving workspace'));
-      if (lesson) panel.append(element('p', '', lesson.statement), button('Open the lesson', () => moveTo('Learn'), true));
+      if (example) panel.append(element('p', '', lesson?.statement || example.statement), button('Open the lesson', () => moveTo('Learn'), true));
       panel.append(notesForm(prompts));
       const actions = element('div', 'learning-actions');
       actions.append(solveLink, button('Log solve', () => logAttempt('solve')));
@@ -269,19 +279,11 @@ globalThis.DsaLearningWorkspace = (() => {
       return form;
     }
 
-    function visualize() {
-      if (!trace || !canShowTrace()) {
-        const card = element('section', 'learning-locked');
-        card.append(element('h2', '', trace ? 'Visualization is hidden' : 'No built-in visualization yet'));
-        if (trace) card.append(element('p', '', 'Work through your own approach first, then reveal the explanation and step-by-step trace.'), button('Reveal visualization', reveal, true));
-        if (hasSavedAnimation() && !independent) card.append(button('Open saved animation', openSavedAnimation));
-        panel.append(card);
-        return;
-      }
+    function algorithmTrace(target, inline = false) {
       const screen = element('div', 'learning-visualizer');
       const stage = element('div');
       const java = element('div');
-      const withJava = lesson && trace.steps.some(frame => frame.phase || frame.phases);
+      const withJava = !inline && lesson && trace.steps.some(frame => frame.phase || frame.phases);
       const explanation = element('div', 'learning-explanation learning-step-explanation');
       const actions = element('div', 'learning-playback');
       const slider = element('input', 'learning-scrubber');
@@ -318,11 +320,15 @@ globalThis.DsaLearningWorkspace = (() => {
         const frame = trace.steps[step - 1];
         const lines = frame ? [...frame.lines] : [trace.explanation];
         if (step === trace.steps.length) lines.push(`Answer: ${trace.answer}. ${trace.summary}`);
-        stage.replaceChildren(renderBoards(frame?.boards || trace.initial));
-        stage.querySelectorAll('.learning-board-scroll').forEach(scroller => {
-          const current = scroller.querySelector('.learning-current');
-          if (current) scroller.scrollLeft = Math.max(0, current.offsetLeft + current.offsetWidth - scroller.clientWidth);
-        });
+        const boards = frame?.boards || trace.initial;
+        stage.replaceChildren(DsaLessons.renderTraceBoards(boards));
+        for (const scroller of stage.querySelectorAll('.lesson-engine-scroll')) {
+          const current = scroller.querySelector('.lesson-example-token.selected');
+          if (!current || scroller.scrollWidth <= scroller.clientWidth) continue;
+          const bounds = scroller.getBoundingClientRect();
+          const cell = current.getBoundingClientRect();
+          if (cell.right > bounds.right) scroller.scrollLeft += cell.right - bounds.right + 8;
+        }
         explanation.replaceChildren(...lines.map(line => element('p', '', line)));
         if (withJava) {
           const phases = frame?.phases ?? (frame?.phase ? [frame.phase] : []);
@@ -352,13 +358,14 @@ globalThis.DsaLearningWorkspace = (() => {
       function start() {
         stop();
         timer = setInterval(() => {
+          if (!screen.isConnected) { stop(); return; }
           step++;
           if (step === trace.steps.length) stop();
           draw();
         }, 1000 / speed);
       }
       slider.addEventListener('input', () => go(Number(slider.value)));
-      if (trace.initial.some(board => board.type === 'state')) screen.append(stateLegend());
+      screen.append(stateLegend());
       screen.append(stage, explanation, slider, counter, actions);
       if (withJava) {
         const details = element('details', 'lesson-details');
@@ -366,13 +373,81 @@ globalThis.DsaLearningWorkspace = (() => {
         java.append(DsaLessons.renderJava(lesson.java));
         screen.append(details);
       }
-      panel.append(element('h2', '', 'Step-by-step visualization'), inputForm(draw), screen);
-      if (hasSavedAnimation()) {
-        const saved = element('div', 'learning-actions');
-        saved.append(button('Open saved animation', openSavedAnimation));
-        panel.append(saved);
-      }
+      target.append(inputForm(draw), screen);
       draw();
+    }
+
+    function savedAnimationGallery() {
+      const section = element('section', 'learning-saved-animations');
+      const header = element('div', 'learning-saved-header');
+      header.append(element('h2', '', 'Saved animations'), button('Add an animation', addAnimation));
+      const list = element('ul', 'learning-animation-list');
+      const player = element('div');
+      const empty = element('p', 'learning-muted', 'No saved animations for this problem yet.');
+      section.append(header, empty, list, player);
+      let current;
+      let snapshot;
+
+      function refresh() {
+        const saved = listAnimations();
+        const version = saved.map(animation => `${animation.id}:${animation.ts}`).join(',');
+        if (version === snapshot) return;
+        snapshot = version;
+        if (!saved.some(animation => animation.id === current)) {
+          current = undefined;
+          player.replaceChildren();
+        }
+        empty.hidden = saved.length > 0;
+        list.replaceChildren();
+        for (const animation of saved) {
+          const item = element('li');
+          const play = button(animation.title, () => {
+            if (current === animation.id) return;
+            stop();
+            current = animation.id;
+            const frame = element('iframe', 'learning-animation-frame');
+            frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups');
+            frame.setAttribute('referrerpolicy', 'no-referrer');
+            frame.title = animation.title;
+            frame.srcdoc = animation.html;
+            player.replaceChildren(frame);
+            list.querySelectorAll('button').forEach(other => {
+              other.setAttribute('aria-pressed', String(other === play));
+            });
+          });
+          play.setAttribute('aria-pressed', String(animation.id === current));
+          item.append(play);
+          if (animation.desc) item.append(element('p', 'learning-muted', animation.desc));
+          list.append(item);
+        }
+      }
+      refreshSavedAnimations = refresh;
+      refresh();
+      return section;
+    }
+
+    function visualize() {
+      if (independent && !canShowTrace() && (example || trace || listAnimations().length)) {
+        const locked = element('section', 'learning-locked');
+        locked.append(element('h2', '', 'Visualization is hidden'), element('p', '', 'Try solving the problem before viewing the animation.'),
+          button('Reveal visualizations', reveal, true), button('Add an animation', addAnimation));
+        panel.append(locked);
+        return;
+      }
+      if (example) panel.append(element('h2', '', 'Worked example'), DsaLessons.renderWalkthrough(example, () => {}));
+      if (trace) {
+        const details = element('details', 'lesson-details lesson-custom-input');
+        const mount = element('div', 'learning-panel');
+        details.append(element('summary', '', 'Animate with your own input'), mount);
+        details.open = revealed;
+        if (details.open) algorithmTrace(mount);
+        details.addEventListener('toggle', () => {
+          if (details.open && !mount.childElementCount) algorithmTrace(mount);
+          if (!details.open) stop();
+        });
+        panel.append(details);
+      }
+      panel.append(savedAnimationGallery());
     }
 
     function practice() {
@@ -454,6 +529,8 @@ globalThis.DsaLearningWorkspace = (() => {
 
     function show(name) {
       stop();
+      refreshSavedAnimations = undefined;
+      refreshImages = undefined;
       activePanel = name;
       const activeIndex = panels.indexOf(name);
       tabs.forEach((tab, index) => {
@@ -465,20 +542,26 @@ globalThis.DsaLearningWorkspace = (() => {
       if (name === 'Overview') overview();
       if (name === 'Learn') {
         if (tutorial) tutorial.render(panel);
-        else panel.append(element('h2', '', 'No curated lesson yet'), element('p', 'learning-muted', 'You can still use this problem’s existing workspace tools.'));
+        else {
+          panel.append(element('h2', '', 'No curated lesson yet'), element('p', 'learning-muted', 'Use Notes to save your reasoning and worked examples.'));
+          if (listAnimations().length) panel.append(button('View saved animations', () => moveTo('Visualize')));
+        }
       }
       if (name === 'Visualize') visualize();
       if (name === 'Practice') practice();
-      if (name === 'Notes') panel.append(element('h2', '', 'Problem notes'), notesForm([['text', 'Additional notes', 'Save an edge case, alternative approach, or reminder.']]));
+      if (name === 'Notes') panel.append(element('h2', '', 'Problem notes'), notesForm([['text', 'Additional notes', 'Save an edge case, alternative approach, or reminder.']], '', true));
       if (name === 'History') history();
     }
 
     root.replaceChildren(header, tabList, panel);
-    show('Overview');
+    show(initialPanel || 'Overview');
     return {
       dispose: stop,
+      show: name => { if (name !== activePanel) show(name); },
       focus: () => heading.focus({ preventScroll: true }),
       refreshHistory: () => { if (activePanel === 'History') show('History'); },
+      refreshAnimations: () => refreshSavedAnimations?.(),
+      refreshImages: () => refreshImages?.(),
     };
   }
 

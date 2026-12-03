@@ -1,5 +1,7 @@
 import { mergeLessonProgress, validLessonProgress } from '../../shared/lesson-progress.js';
 import * as customProblems from '../../shared/custom-problems.js';
+import * as questionImages from '../../shared/question-images.js';
+import { createGallery, encodeImage } from './problem-attachments.ts';
 import type { LessonProgress } from '../../shared/lesson-progress.js';
 import { coinChange } from './coin-change.ts';
 import { climbingStairs, minCostClimbingStairs } from './stair-lessons.ts';
@@ -7,6 +9,9 @@ import { houseRobber, houseRobberII } from './house-lessons.ts';
 import { coinChangeII, partition } from './sum-lessons.ts';
 import { jumpGame, uniquePaths } from './path-lessons.ts';
 import { renderIllustrations } from './illustrations.ts';
+import { exampleOpening, renderTraceBoards, renderWalkthrough } from './walkthrough.ts';
+import { getWorkedExample } from './worked-examples.ts';
+import type { WorkedExample } from './worked-examples.ts';
 import type { JavaLine, Lesson, Question } from './schema.ts';
 
 const lessons: Record<string, Lesson> = {
@@ -23,12 +28,15 @@ const lessons: Record<string, Lesson> = {
 
 type Mode = 'guided' | 'independent';
 interface Options {
-  lesson: Lesson;
+  lesson?: Lesson;
+  example: WorkedExample;
   initialMode?: Mode;
   getProgress: () => LessonProgress | undefined;
   saveProgress: (section: string, complete?: boolean) => boolean;
   setMode: (mode: Mode) => void;
   launch: () => void;
+  tryInput?: (root: HTMLElement) => void;
+  stopInput: () => void;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') {
@@ -80,21 +88,10 @@ export function renderJava(lines: JavaLine[], phases: string[] = []) {
   return source;
 }
 
-function solution(lesson: Lesson, launch: () => void) {
+function takeaways(lesson: Lesson) {
   const content = node('div', '', 'lesson-copy');
-  content.append(renderJava(lesson.java));
-  const guide = node('ol', '', 'lesson-code-guide');
-  lesson.java.forEach((line, index) => {
-    if (line.why) {
-      const explanation = node('li', line.why);
-      explanation.value = index + 1;
-      guide.append(explanation);
-    }
-  });
-  content.append(node('h3', 'Why each line matters'), guide,
-    node('h3', 'Time and space'), node('p', lesson.complexity),
-    node('h3', 'Common mistakes and edge cases'), list(lesson.mistakes),
-    action('Open the visualization', launch));
+  content.append(node('h3', 'Time and space'), node('p', lesson.complexity),
+    node('h3', 'Common mistakes and edge cases'), list(lesson.mistakes));
   return content;
 }
 
@@ -172,14 +169,27 @@ function ask(question: Question, onResolve: (message: string) => void) {
 }
 
 function create(options: Options) {
-  const { lesson, getProgress, saveProgress, setMode, launch } = options;
-  const route = [...lesson.sections, { id: 'java', title: 'Implement in Java' }];
+  const { lesson, example, getProgress, saveProgress, setMode, launch } = options;
+  const statement = lesson?.statement ?? example.statement;
+  const route = [...(lesson?.sections ?? [{ id: 'concept', title: 'Understand the problem' }]),
+    { id: 'example', title: 'Worked example' }];
   let current: string | undefined;
   let mode: Mode = options.initialMode ?? 'guided';
   let independentRevealed = false;
-  let javaOpen = false;
   let activeRoot: HTMLElement;
   let feedbackLabel = '';
+
+  function optionalInput() {
+    if (!options.tryInput) return;
+    const details = node('details', '', 'lesson-details lesson-custom-input');
+    const mount = node('div', '', 'learning-panel');
+    details.append(node('summary', 'Try an animation with your own input'), mount);
+    details.addEventListener('toggle', () => {
+      if (details.open && !mount.childElementCount) options.tryInput?.(mount);
+      if (!details.open) options.stopInput();
+    });
+    return details;
+  }
 
   function navigate(id: string) {
     current = id;
@@ -189,6 +199,7 @@ function create(options: Options) {
   }
 
   function draw(focus = false) {
+    options.stopInput();
     const area = node('div', '', 'lesson-shell');
     const modes = node('div', '', 'lesson-modes');
     modes.setAttribute('role', 'group');
@@ -209,18 +220,21 @@ function create(options: Options) {
     if (mode === 'independent') {
       const heading = node('h2', 'Solve it independently');
       const work = node('div', '', 'lesson-copy lesson-independent');
-      work.append(heading, node('p', lesson.statement), node('p', 'Try a small example by hand. Use the Notes tab to save your approach.'));
+      work.append(heading, node('p', statement), node('p', 'Try a small example by hand. Use the Notes tab to save your approach.'));
       if (independentRevealed) {
-        for (const step of lesson.sections) {
+        for (const step of lesson?.sections ?? []) {
           work.append(node('h3', step.title), ...step.body.map(paragraph => node('p', paragraph)));
           if (step.illustrations) work.append(renderIllustrations(step.illustrations));
           work.append(node('p', step.question.explanation),
             ...(step.after ?? []).map(paragraph => node('p', paragraph)));
           if (step.afterIllustrations) work.append(renderIllustrations(step.afterIllustrations));
         }
-        work.append(solution(lesson, launch), related(lesson));
+        work.append(node('h3', 'Worked example'), renderWalkthrough(example, () => {}));
+        const input = optionalInput();
+        if (input) work.append(input);
+        if (lesson) work.append(takeaways(lesson), related(lesson));
       } else {
-        work.append(action('Reveal the approach and Java', () => {
+        work.append(action('Reveal the worked example', () => {
           independentRevealed = true;
           draw(true);
         }));
@@ -232,8 +246,9 @@ function create(options: Options) {
 
     const progress = getProgress();
     const completed = new Set(progress?.completed ?? []);
+    if (completed.has('java')) completed.add('example');
     const complete = route.every(step => completed.has(step.id));
-    const available = current ?? progress?.section;
+    const available = current ?? (progress?.section === 'java' ? 'example' : progress?.section);
     const index = Math.max(0, route.findIndex(step => step.id === available));
     const active = route[index];
     const layout = node('div', '', 'lesson-layout');
@@ -255,13 +270,18 @@ function create(options: Options) {
       item.append(link);
       sections.append(item);
     }
-    if (complete) navigation.append(node('p', 'Lesson complete', 'lesson-complete'));
+    const completion = node('p', complete ? 'Lesson complete' : '', 'lesson-complete');
+    completion.setAttribute('role', 'status');
+    navigation.append(completion);
 
     const article = node('article', '', 'lesson-copy');
     const heading = node('h2', active.title);
     article.append(heading);
     if (index === 0) {
-      article.append(node('p', lesson.statement, 'lesson-intro'));
+      article.append(node('p', statement, 'lesson-intro'));
+      if (!lesson) article.append(exampleOpening(example.frames[0], example.kind));
+    }
+    if (index === 0 && lesson) {
       const definitions = node('details', '', 'lesson-details');
       definitions.append(node('summary', 'Concepts to know'));
       const terms = node('dl');
@@ -269,7 +289,7 @@ function create(options: Options) {
       definitions.append(terms);
       article.append(definitions);
     }
-    const section = lesson.sections[index];
+    const section = lesson?.sections[index];
     if (section) {
       article.append(...section.body.map(paragraph => node('p', paragraph)));
       if (section.illustrations) article.append(renderIllustrations(section.illustrations));
@@ -292,25 +312,26 @@ function create(options: Options) {
           if (nextHeading) focusHeading(nextHeading);
         } else explain(label, true);
       }));
-    } else {
-      article.append(node('p', 'Read the implementation alongside the reasons for each decision.'));
-      if (javaOpen || completed.has(active.id)) {
-        article.append(solution(lesson, launch), related(lesson));
-        if (!completed.has(active.id)) article.append(action('Mark Java section complete', () => {
-          if (saveProgress(active.id, true)) draw(true);
-        }, true));
-      } else {
-        article.append(action('Reveal Java walkthrough', () => {
-          javaOpen = true;
-          draw();
-          activeRoot.querySelector<HTMLElement>('.lesson-code')?.focus();
-        }));
-      }
+    } else if (active.id === 'example') {
+      article.append(renderWalkthrough(example, () => {
+        if (completed.has('example') || !saveProgress('example', true)) return;
+        completed.add('example');
+        const currentStep = navigation.querySelector('[aria-current="step"]');
+        currentStep?.setAttribute('aria-label', 'Worked example, complete');
+        if (route.every(step => completed.has(step.id))) completion.textContent = 'Lesson complete';
+      }));
+      const input = optionalInput();
+      if (input) article.append(input);
+      if (lesson) article.append(takeaways(lesson), related(lesson));
     }
 
     const controls = node('div', '', 'learning-actions lesson-controls');
     if (index > 0) controls.append(action('‹ Previous section', () => navigate(route[index - 1].id)));
     if (section && completed.has(section.id)) controls.append(action('Next section ›', () => navigate(route[index + 1].id), true));
+    if (active.id === 'concept') controls.append(action('See how to solve it', () => {
+      saveProgress('concept', true);
+      navigate('example');
+    }, true));
     if (controls.childElementCount) article.append(controls);
     layout.append(navigation, article);
     area.append(layout);
@@ -322,9 +343,11 @@ function create(options: Options) {
 
 Object.assign(globalThis, {
   DsaCustomProblems: customProblems,
+  DsaQuestionImages: { ...questionImages, createGallery, encodeImage },
   DsaLessons: {
     get: (slug: string) => Object.hasOwn(lessons, slug) ? lessons[slug] : undefined,
-    create, renderJava, mergeLessonProgress, validLessonProgress,
+    getExample: getWorkedExample,
+    create, renderJava, renderTraceBoards, renderWalkthrough, mergeLessonProgress, validLessonProgress,
   },
 });
 

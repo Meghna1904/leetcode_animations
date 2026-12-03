@@ -608,7 +608,10 @@ body {
 }
 .learning-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; list-style: none; color: #c1c1c1; font-size: 12px; }
 .learning-legend li { display: flex; align-items: center; gap: 5px; }
-.learning-legend .learning-value { width: 12px; height: 12px; padding: 0; border-radius: 3px; }
+.learning-svg-key { width: 12px; height: 12px; border: 1px solid; border-radius: 3px; }
+.learning-svg-key-current { border-color: var(--accent); background: #2c3518; }
+.learning-svg-key-dependency { border-color: #a78bfa; background: #342255; }
+.learning-svg-key-visited { border-color: var(--accent2); background: #12332c; }
 .learning-correct { color: var(--accent2); }
 .learning-scrubber { width: 100%; accent-color: var(--accent); cursor: pointer; }
 .learning-step-count { color: #aaa; font: 12px 'Space Mono', monospace; }
@@ -622,6 +625,8 @@ body {
 .learning-library-list { display: grid; gap: 14px; }
 .learning-library-group { display: grid; gap: 7px; }
 .learning-library-group h3 { color: #b3b3b3; font-size: 13px; }
+.learning-library-group summary { color: var(--text); cursor: pointer; padding: 8px 0; }
+.learning-library-group[open] summary { color: var(--accent); }
 .learning-library-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 195px), 1fr)); gap: 6px; }
 .learning-library-list a { display: grid; gap: 3px; padding: 10px 12px; border: 1px solid var(--border2); background: var(--surface); color: var(--text); text-decoration: none; }
 .learning-library-list a:hover, .learning-library-list a:focus-visible { border-color: var(--accent); }
@@ -684,6 +689,49 @@ body {
 .lesson-related a { color: var(--accent); }
 .lesson-controls { justify-content: space-between; }
 .lesson-independent { max-width: 680px; }
+.lesson-walkthrough { display: grid; gap: 10px; min-width: 0; }
+.lesson-example { margin: 0; min-width: 0; border: 1px solid var(--border3); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.lesson-example svg { display: block; width: 100%; max-width: 560px; height: auto; margin: 10px auto; }
+.lesson-example figcaption { padding: 12px 14px; border-top: 1px solid var(--border3); color: var(--text); font-size: 15px; }
+.lesson-example-token rect, .lesson-example-token circle, .lesson-example-token polygon { fill: #242424; stroke: #5c5c5c; }
+.lesson-example-token text { fill: var(--text); font: 650 12px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+.lesson-example-token path, .lesson-example-line { fill: none; stroke: #888; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.lesson-example-token.selected rect, .lesson-example-token.selected circle, .lesson-example-token.selected polygon { fill: #2c3518; stroke: var(--accent); }
+.lesson-example-token.selected text { fill: var(--accent); }
+.lesson-example-token.selected path { stroke: var(--accent); }
+.lesson-example-token.excluded path { stroke: #bb746a; stroke-dasharray: 4 4; }
+.lesson-example-token.dependency rect { fill: #342255; stroke: #a78bfa; }
+.lesson-example-token.visited rect { fill: #12332c; stroke: #5affda; }
+.lesson-example-token .lesson-open-endpoint { fill: var(--surface); }
+.lesson-example-token.coin circle { fill: #dbb260; stroke: #b78a3b; }
+.lesson-example-token.coin text { fill: #291c06; }
+.lesson-example-token.coin .lesson-example-coin-rim { fill: none; stroke: #775622; }
+.lesson-example-token.excluded rect, .lesson-example-token.excluded circle, .lesson-example-token.excluded polygon { fill: #331f20; stroke: #bb746a; }
+.lesson-example-token.excluded text { fill: #ffc1b8; }
+.lesson-example-token.selected { animation: lesson-example-focus .45s ease-out; transform-box: fill-box; transform-origin: center; }
+.lesson-example-answer { color: var(--accent); font-weight: 650; }
+.lesson-example-answer:empty, .lesson-complete:empty { margin: 0; min-height: 0; }
+.lesson-custom-input { min-width: 0; }
+.lesson-custom-input summary { margin-bottom: 8px; }
+.lesson-engine-scroll { overflow-x: auto; }
+.lesson-engine-scroll svg { max-width: none; }
+.question-animation { text-decoration: none; }
+.learning-saved-animations { display: grid; min-width: 0; gap: 10px; padding-top: 16px; border-top: 1px solid var(--border3); }
+.learning-saved-header { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.learning-animation-list, .question-attachments ul { list-style: none; display: grid; gap: 8px; padding: 0; margin: 0; }
+.learning-animation-list li { display: grid; justify-items: start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.learning-animation-list [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.learning-animation-frame { display: block; width: 100%; height: clamp(340px, 65vh, 800px); border: 1px solid var(--border3); border-radius: 6px; background: var(--surface); }
+.question-attachments { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border3); border-radius: 8px; }
+.question-attachments > p { color: #b5b5b5; font-size: 13px; margin: 0; }
+.question-attachments > .learning-button { justify-self: start; }
+.question-attachments ul { grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); }
+.question-attachments li { display: grid; gap: 5px; align-content: start; justify-items: start; min-width: 0; }
+.question-attachments img { display: block; max-width: 100%; max-height: 380px; object-fit: contain; border-radius: 4px; }
+.question-attachments:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+.question-attachment-status:empty, .question-attachments ul:empty { display: none; }
+@keyframes lesson-example-focus { from { opacity: .48; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .lesson-example-token.selected { animation: none; } }
 .lesson-answer:focus-visible, .lesson-details summary:focus-visible, .lesson-code:focus-visible, .lesson-option input:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
 @media (max-width: 620px) {
   .lesson-layout { grid-template-columns: minmax(0, 1fr); }
