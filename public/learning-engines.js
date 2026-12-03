@@ -52,26 +52,72 @@ globalThis.DsaLearningEngines = (() => {
     return { prompt, answer: String(answer), options };
   }
 
-  function arrayTrace(input, title, explanation, summary) {
-    return trace([board('Input array', input, input.length, -1, [], [], true), stateBoard('DP array', input.map(() => null), input.length)], title, explanation, summary);
+  const houseValues = { name: 'houses', label: 'House values', value: '2, 7, 9, 3, 1' };
+  const ringValues = { ...houseValues, value: '2, 3, 2, 8' };
+
+  function robberyRange(nums, first, last, label) {
+    const dp = [0, ...Array(last - first + 1).fill(null)];
+    const available = nums.map((value, i) => i < first || i > last ? '×' : value);
+    const rows = (k = -1, dependencies = []) => [
+      board('House values · × means excluded', available, nums.length, k > 0 ? first + k - 1 : -1, [], [], true),
+      stateBoard(label, dp, dp.length, k, dependencies, true),
+    ];
+    return { rows, dp };
+  }
+
+  function solveRobberyRange(result, nums, first, last, range, phaseForFirst) {
+    for (let index = first; index <= last; index++) {
+      const k = index - first + 1;
+      const older = Math.max(0, k - 2);
+      const take = nums[index] + range.dp[older];
+      const skip = range.dp[k - 1];
+      const before = k === 1 ? range.rows() : undefined;
+      range.dp[k] = Math.max(take, skip);
+      result.steps.push({
+        phase: k === 1 ? phaseForFirst : 'update',
+        before,
+        boards: range.rows(k, [...new Set([older, k - 1])]),
+        lines: [
+          `Taking house ${index} excludes its immediate predecessor. Add ${nums[index]} to the best eligible earlier total ${range.dp[older]} to get ${take}.`,
+          `Skipping it keeps the previous prefix total ${skip}. Keep the larger total, ${range.dp[k]}.`,
+        ],
+        challenge: question(`What is the best total for the first ${k} house(s) in this range?`, range.dp[k], [take, skip, range.dp[k] + 1]),
+      });
+    }
+    return range.dp.at(-1);
   }
 
   function houseRobber(values) {
-    const nums = integers(values.get('houses'), { min: 0, max: 100, limit: 12, name: 'House values' });
-    const dp = nums.map(() => null);
-    const result = arrayTrace(nums, 'House Robber', 'At each house, compare taking its value plus the best total two houses back with carrying forward the best total from the previous house.', 'The final DP cell holds the largest amount you can take without choosing adjacent houses.');
-    nums.forEach((value, index) => {
-      const rob = value + (dp[index - 2] ?? 0);
-      const skip = dp[index - 1] ?? 0;
-      dp[index] = Math.max(rob, skip);
-      const related = [index - 2, index - 1].filter(dependency => dependency >= 0);
-      result.steps.push({
-        boards: [board('Input array', nums, nums.length, index, [], [], true), stateBoard('DP array', dp, dp.length, index, related)],
-        lines: [`Rob = ${value} + ${dp[index - 2] ?? 0} = ${rob}`, `Skip = ${skip}`, `dp[${index}] = max(${rob}, ${skip}) = ${dp[index]}`],
-        challenge: question(`What should dp[${index}] contain?`, dp[index], [rob, skip, dp[index] + 1, rob + skip]),
-      });
+    const nums = sequence(values, houseValues, { max: 100 });
+    const range = robberyRange(nums, 0, nums.length - 1, 'Best total by prefix length');
+    const result = trace(range.rows(), 'House Robber', 'The last house is either taken or skipped. Compare the best legal total in both cases.', 'The last prefix covers the whole street.');
+    result.answer = solveRobberyRange(result, nums, 0, nums.length - 1, range, 'base');
+    return result;
+  }
+
+  function houseRobberII(values) {
+    const nums = sequence(values, ringValues, { max: 100 });
+    const last = nums.length - 1;
+    const withoutLast = robberyRange(nums, 0, Math.max(0, last - 1), 'Best total without the last house');
+    const result = trace(last ? withoutLast.rows() : inputArray('Single house', nums, -1), 'House Robber II',
+      'The first and last houses are neighbors. Run the straight-street calculation once with each endpoint excluded.',
+      'Keep the larger range total. A single house can be taken directly.');
+    if (!last) {
+      result.answer = nums[0];
+      result.steps.push({ phase: 'single', returns: true, boards: inputArray('Single house', nums, 0),
+        lines: ['With one house there is no other house to conflict with it. Take its value.'],
+        challenge: question('What is the best total for the single house?', nums[0], [0, nums[0] + 1]) });
+      return result;
+    }
+    const withoutFirst = robberyRange(nums, 1, last, 'Best total without the first house');
+    const firstTotal = solveRobberyRange(result, nums, 0, last - 1, withoutLast, 'update');
+    const secondTotal = solveRobberyRange(result, nums, 1, last, withoutFirst, 'update');
+    result.answer = Math.max(firstTotal, secondTotal);
+    result.steps.push({
+      phase: 'return', boards: [stateBoard('Exclude last · Exclude first', [firstTotal, secondTotal], 2)],
+      lines: [`The ranges are alternative cases. Compare ${firstTotal} and ${secondTotal} rather than adding them.`],
+      challenge: question('Which total works best on the circular street?', result.answer, [firstTotal, secondTotal, firstTotal + secondTotal]),
     });
-    result.answer = dp.at(-1);
     return result;
   }
 
@@ -92,15 +138,64 @@ globalThis.DsaLearningEngines = (() => {
       dp[total] = total === 0 ? 0 : Math.min(...candidates);
       const answer = Number.isFinite(dp[total]) ? dp[total] : 'Unreachable';
       result.steps.push({
+        phase: total === 0 ? 'base' : 'update',
         boards: rows(total, dependencies),
         lines: total === 0 ? ['Amount 0 requires zero coins.'] : [
-          `Try taking one coin${dependencies.length ? ` and reading ${dependencies.map(index => `dp[${index}]`).join(', ')}` : '. No coin fits this amount'}.`,
-          `dp[${total}] = ${answer}`,
+          ...dependencies.map(index => Number.isFinite(dp[index])
+            ? `Take coin ${total - index}, then finish amount ${index} in ${dp[index]} more coin(s): 1 + ${dp[index]} = ${dp[index] + 1}.`
+            : `Coin ${total - index} leaves amount ${index}, which is unreachable. Skip that choice.`),
+          Number.isFinite(dp[total]) ? `Keep the smallest candidate: dp[${total}] = ${answer}.`
+            : `No fitting coin leaves a payable remainder. Amount ${total} stays unreachable.`,
         ],
         challenge: question(`What is the minimum coin count for amount ${total}?`, answer, ['Unreachable', 0, 1, ...candidates.filter(Number.isFinite), Number.isFinite(answer) ? answer + 1 : 2]),
       });
     }
     result.answer = Number.isFinite(dp[amount]) ? dp[amount] : -1;
+    return result;
+  }
+
+  const countAmount = numberField('amount', 'Target amount', 5, 0, 24);
+  const coinKinds = { name: 'coins', label: 'Coin values', value: '1, 2, 5' };
+
+  function coinChangeII(values) {
+    const coins = [...new Set(sequence(values, coinKinds, { min: 1, max: 24, limit: 8 }))];
+    const amount = readNumber(values, countAmount);
+    const width = amount + 1;
+    const dp = Array((coins.length + 1) * width).fill(null);
+    for (let a = 1; a < width; a++) dp[a] = 0;
+    const rows = (active = -1, kind = -1, dependencies = []) => [
+      ...inputArray('Denominations', coins, kind),
+      stateBoard('Combination counts · each row allows one more denomination', dp, width, active, dependencies, true),
+    ];
+    const result = trace(rows(), 'Coin Change II',
+      'Separate combinations that skip the newest denomination from those that use it at least once. The groups are disjoint.',
+      'Read the target column of the last row.');
+    dp[0] = 1;
+    result.steps.push({
+      phase: 'base', boards: rows(0), lines: ['With no denominations, the empty payment is the one way to make zero.'],
+      challenge: question('How many payments make zero with no coins?', 1, [0, 2]),
+    });
+    coins.forEach((coin, index) => {
+      const rowStart = (index + 1) * width;
+      for (let a = 0; a <= amount; a++) {
+        const cell = rowStart + a;
+        const skipIndex = cell - width;
+        const canUse = a >= coin;
+        const skipped = dp[skipIndex];
+        const used = canUse ? dp[cell - coin] : 0;
+        dp[cell] = skipped + used;
+        result.steps.push({
+          phase: 'update',
+          boards: rows(cell, index, canUse ? [skipIndex, cell - coin] : [skipIndex]),
+          lines: [`Skip coin ${coin}: borrow ${skipped} combination(s) from the previous row.`,
+            canUse ? `Use coin ${coin}: remove one copy, then read the ${used} combination(s) for amount ${a - coin} in this same row. More copies are allowed.`
+              : `Coin ${coin} cannot fit inside amount ${a}, so only the skip group contributes.`,
+            `Add the disjoint groups: ${skipped} + ${used} = ${dp[cell]}.`],
+          challenge: question(`How many ways make amount ${a} using the first ${index + 1} denomination(s)?`, dp[cell], [skipped, used, dp[cell] + 1]),
+        });
+      }
+    });
+    result.answer = dp.at(-1);
     return result;
   }
 
@@ -123,6 +218,7 @@ globalThis.DsaLearningEngines = (() => {
       const { value, calculation } = options.cell(input[row][column], previous);
       dp[index] = value;
       result.steps.push({
+        phases: options.phases?.(row, column),
         boards: states(index),
         lines: [`Cell [${row}, ${column}]${previous.length ? ` receives ${previous.join(' and ')} from its highlighted neighbors` : ' is the starting cell'}.`, calculation],
         challenge: question(`What should dp[${row}][${column}] contain?`, value, [...previous, value + 1, Math.max(0, value - 1)]),
@@ -140,6 +236,7 @@ globalThis.DsaLearningEngines = (() => {
     const width = readNumber(values, pathColumns);
     return gridTrace(Array.from({ length: height }, () => Array(width).fill(0)), {
       title: 'Unique Paths', label: 'Number of paths to each cell',
+      phases: (row, column) => row || column ? [row && 'above', column && 'left'].filter(Boolean) : ['base'],
       explanation: 'The first cell has one path. Every other cell adds the path counts from its upper and left neighbors when they exist.',
       cell(_, neighbors) {
         const value = neighbors.length ? neighbors.reduce((sum, count) => sum + count, 0) : 1;
@@ -174,7 +271,7 @@ globalThis.DsaLearningEngines = (() => {
     ];
     const result = trace(rows(), 'Partition Equal Subset Sum', 'Use 0/1 knapsack to decide whether a subset reaches half the total. For each cell, skip the current number or use it once and check the remaining sum in the previous row.', 'The bottom-right cell answers whether half the total is reachable.');
     if (total % 2) {
-      result.steps.push({ boards: rows(), lines: [`Total ${total} is odd. An equal split is impossible.`], challenge: question(`Can an odd total of ${total} split equally?`, 'No', ['Yes']) });
+      result.steps.push({ phase: 'odd', returns: true, boards: rows(), lines: [`Total ${total} is odd. An equal split is impossible.`], challenge: question(`Can an odd total of ${total} split equally?`, 'No', ['Yes']) });
       result.answer = 'No';
       return result;
     }
@@ -185,6 +282,7 @@ globalThis.DsaLearningEngines = (() => {
         const cell = skip + width;
         dp[cell] = dp[skip] || (take >= 0 && dp[take]);
         result.steps.push({
+          phase: 'update',
           boards: rows(cell, item, take < 0 ? [skip] : [skip, take]),
           lines: [`Considering the first ${item + 1} number${item ? 's' : ''}, can we reach sum ${sum}?`,
             `Skip ${number}: ${dp[skip] ? 'yes' : 'no'}. ${take < 0 ? 'The number is greater than the target sum.' : `Take ${number}: ${dp[take] ? 'yes' : 'no'}.`}`,
@@ -209,12 +307,13 @@ globalThis.DsaLearningEngines = (() => {
       const index = reverse ? dp.length - 1 - step : step;
       const row = Math.floor(index / width);
       const column = index % width;
-      const { value, dependencies = [], lines, inputIndex } = update(dp, index, row, column);
+      const { value, dependencies = [], lines, inputIndex, phase } = update(dp, index, row, column);
       dp[index] = value;
       const cell = isTable ? `dp[${row}][${column}]` : `dp[${column}]`;
       const alternatives = typeof value === 'boolean' ? ['Yes', 'No'] : [0, 1, Number.isFinite(value) ? value + 1 : 2,
         ...dependencies.slice(0, 3).map(dependency => displayState(dp[dependency]))];
       result.steps.push({
+        phase,
         boards: rows(index, dependencies, inputIndex),
         lines: [...lines, `${cell} = ${displayState(value)}`],
         challenge: question(`What should ${cell} contain?`, displayState(value), alternatives),
@@ -253,9 +352,30 @@ globalThis.DsaLearningEngines = (() => {
       explanation: 'The last move climbs one or two stairs. Add the ways to reach the two possible starting points for that move.',
       summary: 'The last cell counts all ways to reach the top.',
       update(dp, index) {
-        if (index < 2) return { value: 1, lines: [index === 0 ? 'There is one way to stay on the ground: take no steps.' : 'Take one step to reach stair 1.'] };
-        return { value: dp[index - 1] + dp[index - 2], dependencies: [index - 1, index - 2],
+        if (index < 2) return { phase: index ? 'first' : 'ground', value: 1, lines: [index === 0 ? 'There is one way to stay on the ground: take no steps.' : 'Take one step to reach stair 1.'] };
+        return { phase: 'update', value: dp[index - 1] + dp[index - 2], dependencies: [index - 1, index - 2],
           lines: [`Reach stair ${index} from ${index - 1} with a single step or from ${index - 2} with a double step.`, `${dp[index - 1]} + ${dp[index - 2]}`] };
+      },
+    });
+  }
+
+  const stairCosts = textField('costs', 'Step costs', '10, 15, 20');
+
+  function minCostClimbingStairs(values) {
+    const cost = sequence(values, stairCosts, { max: 999 });
+    if (cost.length < 2) throw new Error('Enter at least two priced steps.');
+    return tableTrace({
+      width: cost.length + 1, title: 'Min Cost Climbing Stairs', label: 'Cheapest cost to arrive at each step',
+      explanation: 'At each arrival, compare the two possible departure steps. Add the fee for the step you leave.',
+      summary: 'The last slot represents the free landing beyond the priced steps.',
+      inputs: () => inputArray('Fees paid when leaving a step', cost, -1),
+      update(dp, i) {
+        if (i < 2) return { phase: 'base', value: 0, lines: [`Starting at step ${i} is allowed, so arrival costs zero.`] };
+        const one = dp[i - 1] + cost[i - 1];
+        const two = dp[i - 2] + cost[i - 2];
+        return { phase: 'update', value: Math.min(one, two), dependencies: [i - 1, i - 2],
+          lines: [`A one-step jump costs ${dp[i - 1]} + ${cost[i - 1]} = ${one}. A two-step jump costs ${dp[i - 2]} + ${cost[i - 2]} = ${two}.`,
+            'Both reach the same step, so keep the cheaper arrival.'] };
       },
     });
   }
@@ -361,8 +481,33 @@ globalThis.DsaLearningEngines = (() => {
   }
 
   const jumps = textField('numbers', 'Maximum jump lengths', '2, 3, 1, 1, 4');
+  const reachJumps = { ...jumps, value: '2, 2, 0, 0' };
 
-  function jumpGame(values) {
+  function jumpReachability(values) {
+    const nums = sequence(values, reachJumps, { max: 100000 });
+    const last = nums.length - 1;
+    return tableTrace({
+      width: nums.length, title: 'Jump Game', label: 'Can finish from this index?',
+      explanation: 'Work from right to left. A stone is good if any legal jump lands on an already-known good stone.',
+      summary: 'The answer at index 0 says whether the starting stone can reach the finish.',
+      inputs: index => inputArray('Maximum jump lengths', nums, index),
+      reverse: true, answer: dp => dp[0],
+      update(dp, i) {
+        if (i === last) return { phase: 'base', value: true, lines: ['The last stone is already the goal. No jump is necessary.'] };
+        const checked = [];
+        for (let j = i + 1; j <= Math.min(last, i + nums[i]); j++) {
+          checked.push(j);
+          if (dp[j]) return { phase: 'found', value: true, dependencies: checked,
+            lines: [`Index ${i} can jump to index ${j} in ${j - i} step(s). That landing can finish, so this stone can finish too.`] };
+        }
+        return { phase: 'search', value: false, dependencies: checked,
+          lines: [checked.length ? `None of the reachable landings (${checked.join(', ')}) can finish. This stone is a dead end.`
+            : 'This stone cannot jump to any later position.'] };
+      },
+    });
+  }
+
+  function jumpGameII(values) {
     const nums = sequence(values, jumps);
     return tableTrace({
       width: nums.length, title: 'Jump Game II', label: 'Minimum jumps needed to reach each index',
@@ -615,15 +760,19 @@ globalThis.DsaLearningEngines = (() => {
 
   const problems = {
     'climbing-stairs': { number: 70, pattern: '1D dynamic programming', fields: [stairCount], run: climbingStairs },
-    'house-robber': { number: 198, pattern: '1D dynamic programming', fields: [{ name: 'houses', label: 'House values', value: '2, 7, 9, 3, 1' }], run: houseRobber },
-    'coin-change': { number: 322, pattern: '1D dynamic programming', fields: [{ name: 'coins', label: 'Coin values', value: '1, 2, 5' }, coinAmount], run: coinChange },
+    'min-cost-climbing-stairs': { number: 746, pattern: '1D dynamic programming', fields: [stairCosts], run: minCostClimbingStairs },
+    'house-robber': { number: 198, pattern: '1D dynamic programming', fields: [houseValues], run: houseRobber },
+    'house-robber-ii': { number: 213, pattern: 'Circular dynamic programming', fields: [ringValues], run: houseRobberII },
+    'coin-change': { number: 322, pattern: 'Unbounded knapsack', fields: [coinKinds, coinAmount], run: coinChange },
+    'coin-change-ii': { number: 518, pattern: 'Unbounded knapsack', fields: [coinKinds, countAmount], run: coinChangeII },
     'longest-increasing-subsequence': { number: 300, pattern: '1D dynamic programming', fields: [lisNumbers], run: increasingSubsequence },
     'word-break': { number: 139, pattern: '1D dynamic programming', fields: [breakText, dictionary], run: wordBreak },
     'maximum-subarray': { number: 53, pattern: 'Kadane’s algorithm', fields: [subarrayNumbers], run: maximumSubarray },
     'partition-equal-subset-sum': { number: 416, pattern: '0/1 knapsack', fields: [{ name: 'numbers', label: 'Numbers', value: '1, 5, 11, 5' }], run: partition },
     'decode-ways': { number: 91, pattern: '1D dynamic programming', fields: [decodeDigits], run: decodeWays },
     'solving-questions-with-brainpower': { number: 2140, pattern: 'Backward dynamic programming', fields: [brainQuestions], run: brainpower },
-    'jump-game-ii': { number: 45, pattern: '1D dynamic programming', fields: [jumps], run: jumpGame },
+    'jump-game': { number: 55, pattern: 'Backward dynamic programming', fields: [reachJumps], run: jumpReachability },
+    'jump-game-ii': { number: 45, pattern: '1D dynamic programming', fields: [jumps], run: jumpGameII },
     'unique-paths': { number: 62, pattern: '2D dynamic programming', fields: [pathRows, pathColumns], run: uniquePaths },
     'minimum-path-sum': { number: 64, pattern: '2D dynamic programming', fields: [{ name: 'grid', label: 'Grid (separate rows with semicolons)', value: '1, 3, 1; 1, 5, 1; 4, 2, 1' }], run: minimumPath },
     'longest-common-subsequence': { number: 1143, pattern: '2D dynamic programming', fields: [lcsFirst, lcsSecond], run: commonSubsequence },

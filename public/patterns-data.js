@@ -254,6 +254,9 @@ const PATTERNS = [
       {name:"Decode Ways",d:"M",url:"https://leetcode.com/problems/decode-ways/"},
       {name:"Solving Questions With Brainpower",d:"M",url:"https://leetcode.com/problems/solving-questions-with-brainpower/"},
       {name:"Jump Game II",d:"M",url:"https://leetcode.com/problems/jump-game-ii/"},
+      {name:"Min Cost Climbing Stairs",d:"E",url:"https://leetcode.com/problems/min-cost-climbing-stairs/"},
+      {name:"House Robber II",d:"M",url:"https://leetcode.com/problems/house-robber-ii/"},
+      {name:"Coin Change II",d:"M",url:"https://leetcode.com/problems/coin-change-ii/"},
     ]
   },
   {

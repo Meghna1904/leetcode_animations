@@ -9,6 +9,8 @@ const DAILY_STUDY_LOG_KEY = 'dsa_daily_study_log_v1';
 const DAILY_PRACTICE_PLAN_KEY = 'dsa_daily_practice_plan_v1';
 const TOPIC_STUDY_KEY = 'dsa_topic_study_content_v1';
 const QUESTION_NOTES_KEY = 'dsa_question_notes_v1';
+const LESSON_PROGRESS_KEY = 'dsa_lesson_progress_v1';
+const CUSTOM_PROBLEMS_KEY = 'dsa_custom_problems_v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DEFERRED_PER_DAY = 3;
 const MAX_DEFERRALS_PER_QUESTION = 2;
@@ -25,6 +27,9 @@ let localSyncVersion = 0;
 let topicStudyContent = loadTopicStudyContent();
 let currentStudyTopic = null;
 let questionNotes = loadQuestionNotes();
+let lessonProgress = loadLessonProgress();
+let customProblems = loadCustomProblems();
+const customProblemPattern = { name: 'Custom Problems', trig: 'Problems you added', inv: '', problems: [] };
 let currentQuestionNotesId = null;
 let learningWorkspace = null;
 let currentLearningSlug = '';
@@ -36,6 +41,84 @@ let topicPatternSort = 'original';
 let reviewCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let reviewCalendarSelectedDay = todayKey();
 let problemSearchMode = 'navigate';
+
+function loadCustomProblems() {
+  try {
+    const records = JSON.parse(localStorage.getItem(CUSTOM_PROBLEMS_KEY) || '{}');
+    return DsaCustomProblems.validCustomProblems(records) ? records : {};
+  } catch {
+    return {};
+  }
+}
+
+function prepareCustomProblemCatalog() {
+  customProblemPattern.problems = Object.values(customProblems).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const index = PATTERNS.indexOf(customProblemPattern);
+  if (customProblemPattern.problems.length && index < 0) PATTERNS.push(customProblemPattern);
+  if (!customProblemPattern.problems.length && index >= 0) PATTERNS.splice(index, 1);
+}
+
+function refreshCustomProblemCatalog() {
+  prepareCustomProblemCatalog();
+  animationMatchCache = null;
+  fillQuestionOptions();
+  buildPatterns();
+  refreshQuestionProgress();
+  if (document.getElementById('problem-search-dialog').open) renderProblemSearchResults();
+}
+
+function saveCustomProblem(problem) {
+  const latest = DsaCustomProblems.mergeCustomProblems(customProblems, loadCustomProblems());
+  if (Object.hasOwn(latest, problem.id)) {
+    if (!Object.hasOwn(customProblems, problem.id)) {
+      customProblems = latest;
+      refreshCustomProblemCatalog();
+    }
+    return latest[problem.id];
+  }
+  const next = { ...latest, [problem.id]: problem };
+  try {
+    localStorage.setItem(CUSTOM_PROBLEMS_KEY, JSON.stringify(next));
+  } catch {
+    throw new Error('Could not save this problem. Check your browser storage.');
+  }
+  customProblems = next;
+  localSyncVersion++;
+  scheduleCloudSync();
+  refreshCustomProblemCatalog();
+  return problem;
+}
+
+function loadLessonProgress() {
+  try {
+    const progress = JSON.parse(localStorage.getItem(LESSON_PROGRESS_KEY) || '{}');
+    return progress && DsaLessons.validLessonProgress(progress) ? progress : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLessonProgress(slug, section, complete) {
+  const latest = DsaLessons.mergeLessonProgress(lessonProgress, loadLessonProgress());
+  const previous = latest[slug];
+  if (previous?.section === section && (!complete || previous.completed.includes(section))) {
+    lessonProgress = latest;
+    return true;
+  }
+  const next = DsaLessons.mergeLessonProgress(latest, {
+    [slug]: { section, updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1), completed: complete ? [section] : [] },
+  });
+  try {
+    localStorage.setItem(LESSON_PROGRESS_KEY, JSON.stringify(next));
+  } catch {
+    toast('Could not save lesson progress. Check your browser storage.', true);
+    return false;
+  }
+  lessonProgress = next;
+  localSyncVersion++;
+  scheduleCloudSync();
+  return true;
+}
 
 function loadTopicStudyContent() {
   try {
@@ -112,11 +195,20 @@ function questionId(pr) {
 }
 
 function questionSlug(problem) {
-  return new URL(problem.url).pathname.split('/')[2];
+  return problem.platform ? problem.id : new URL(problem.url).pathname.split('/')[2];
 }
 
 function workspaceHref(problem) {
   return `#problem/${questionSlug(problem)}`;
+}
+
+function customProblemDetails(problem) {
+  return [DsaCustomProblems.platforms[problem.platform], problem.number, problem.topic].filter(Boolean).join(' · ');
+}
+
+function matchesProblemDetails(problem, query) {
+  return problem.name.toLowerCase().includes(query) ||
+    Boolean(problem.platform && customProblemDetails(problem).toLowerCase().includes(query));
 }
 
 function findQuestion(id) {
@@ -185,11 +277,14 @@ function progressMeta(id) {
 }
 
 function questionRef(patternIndex, problemIndex) {
-  return `${patternIndex}:${problemIndex}`;
+  const problem = PATTERNS[patternIndex]?.problems[problemIndex];
+  return problem?.platform ? problem.id : `${patternIndex}:${problemIndex}`;
 }
 
 function getQuestionFromRef(ref) {
-  const [patternIndex, problemIndex] = String(ref).split(':').map(Number);
+  const [patternIndex, problemIndex] = String(ref).startsWith('custom-')
+    ? [PATTERNS.indexOf(customProblemPattern), customProblemPattern.problems.findIndex(problem => problem.id === ref)]
+    : String(ref).split(':').map(Number);
   const pattern = PATTERNS[patternIndex];
   const problem = pattern?.problems[problemIndex];
   if (!pattern || !problem) return null;
@@ -266,6 +361,8 @@ function findAnimationForQuestion(ref) {
 
 function fillQuestionOptions() {
   const select = document.getElementById('anim-question');
+  const selected = select.value;
+  select.querySelectorAll('optgroup').forEach(group => group.remove());
   PATTERNS.forEach((pattern, patternIndex) => {
     const group = document.createElement('optgroup');
     group.label = `${String(patternIndex + 1).padStart(2, '0')} · ${pattern.name}`;
@@ -277,6 +374,7 @@ function fillQuestionOptions() {
     });
     select.appendChild(group);
   });
+  if (selected && getQuestionFromRef(selected)) select.value = selected;
 }
 
 let questionMatchWasChosen = false;
@@ -407,10 +505,13 @@ function refreshQuestionAnimationButtons() {
 
 function buildPatterns() {
   const grid = document.getElementById('pat-grid');
+  const expanded = new Set([...grid.querySelectorAll('.pat-card.open')].map(card => card.id));
+  grid.replaceChildren();
   PATTERNS.forEach((p, idx) => {
     const card = document.createElement('div');
     card.className = 'pat-card';
     card.id = 'pc' + idx;
+    if (expanded.has(card.id)) card.classList.add('open');
     card.innerHTML = `
       <div class="pat-ch" onclick="patToggle(${idx})">
         <span class="pat-num">${String(idx + 1).padStart(2, '0')}</span>
@@ -433,7 +534,8 @@ function buildPatterns() {
               <span aria-hidden="true">✓</span>
             </label>
             <a class="question-link" href="${workspaceHref(pr)}">
-              <span class="pat-pname">${pr.name}</span>
+              <span class="pat-pname">${esc(pr.name)}</span>
+              ${pr.platform ? `<span class="question-meta">${esc(customProblemDetails(pr))}</span>` : ''}
               <span class="question-meta" data-meta-id="${encodeURIComponent(questionId(pr))}">${progressMeta(questionId(pr))}</span>
             </a>
             <span class="diff-badge diff-${pr.d}">${pr.d === 'E' ? 'Easy' : pr.d === 'M' ? 'Med' : 'Hard'}</span>
@@ -443,7 +545,7 @@ function buildPatterns() {
   });
   bindQuestionChecks();
   refreshQuestionAnimationButtons();
-  updatePatInfo();
+  patFilter();
   renderProgressSummary();
 }
 
@@ -553,7 +655,7 @@ function openProgressDialog(id, mode) {
   const record = questionProgress[id];
   const dialog = document.getElementById('progress-dialog');
   document.getElementById('progress-dialog-title').textContent = mode === 'review' ? 'Log review' : 'Log a solve';
-  document.getElementById('progress-problem-title').textContent = `${found.problem.name} · ${found.pattern.name}`;
+  document.getElementById('progress-problem-title').textContent = `${found.problem.name} · ${found.problem.topic || found.pattern.name}`;
   document.getElementById('solve-minutes').value = record?.lastMinutes || String(expectedMinutes(found.problem.d));
   document.getElementById('solve-toughness').value = record?.toughness || '3';
   const latest = latestAttempt(record);
@@ -682,7 +784,7 @@ function renderPatternMastery(pattern, parent, filters = {}) {
   const visibleProblems = pattern.problems.filter(problem => {
     const id = questionId(problem);
     const record = questionProgress[id];
-    if (query && !topicMatches && !patternMatches && !problem.name.toLowerCase().includes(query)) return false;
+    if (query && !topicMatches && !patternMatches && !matchesProblemDetails(problem, query)) return false;
     if (filters.difficulty !== 'all' && problem.d !== filters.difficulty) return false;
     const due = isReviewDue(record);
     if (filters.status === 'unsolved' && record?.completed) return false;
@@ -724,6 +826,7 @@ function renderPatternMastery(pattern, parent, filters = {}) {
     const state = document.createElement('span');
     const due = isReviewDue(record);
     state.textContent = due ? 'Revision due' : record?.completed ? `Solved · next ${fmtDate(Math.max(record.dueAt || 0, record.postponedUntil || 0))}` : 'Not solved';
+    if (problem.platform) state.textContent = `${customProblemDetails(problem)} · ${state.textContent}`;
     info.append(title, state);
     const action = document.createElement('button');
     action.type = 'button';
@@ -832,14 +935,22 @@ function renderTopicAreas() {
   tabs.replaceChildren();
   container.replaceChildren();
 
+  const customTopics = new Map();
+  customProblemPattern.problems.forEach(problem => {
+    const key = problem.topic.toLowerCase();
+    if (!customTopics.has(key)) customTopics.set(key, { name: problem.topic, problems: [] });
+    customTopics.get(key).problems.push(problem);
+  });
   const areas = [{ name: 'All Topics', patterns: PATTERNS }, ...TOPIC_AREAS.map(area => ({
     name: area.name,
-    patterns: PATTERNS.filter(pattern => area.patterns.includes(pattern.name)),
+    patterns: [...PATTERNS.filter(pattern => area.patterns.includes(pattern.name)),
+      ...[customTopics.get(area.name.toLowerCase())].filter(Boolean)],
   })).filter(area => area.patterns.length)];
+  if (customTopics.size) areas.push({ name: customProblemPattern.name, patterns: [...customTopics.values()] });
   const search = (document.getElementById('topic-search')?.value || '').trim().toLowerCase();
   topicSearchQuery = search;
   const areaMatchesSearch = area => !search || area.name.toLowerCase().includes(search) || area.patterns.some(pattern =>
-    pattern.name.toLowerCase().includes(search) || pattern.problems.some(problem => problem.name.toLowerCase().includes(search))
+    pattern.name.toLowerCase().includes(search) || pattern.problems.some(problem => matchesProblemDetails(problem, search))
   );
   const visibleAreas = areas.filter(areaMatchesSearch);
   if (!visibleAreas.length) {
@@ -2127,6 +2238,9 @@ function renderLearningRoute() {
   }
   learningWorkspace = DsaLearningWorkspace.mount(root, {
     problem, pattern, definition: globalThis.DsaLearningEngines?.problems[slug],
+    lesson: DsaLessons.get(slug),
+    getLessonProgress: () => lessonProgress[slug],
+    saveLessonProgress: (section, complete) => saveLessonProgress(slug, section, complete),
     getNotes: () => questionNotes[id] || {},
     saveNotes: changes => saveQuestionNotes(id, changes),
     getHistory: () => workspaceHistory(id),
@@ -2160,14 +2274,15 @@ function buildLearningLibrary() {
     const cards = document.createElement('div');
     cards.className = 'learning-library-cards';
     for (const problem of group.problems) {
-      const definition = problems[questionSlug(problem)];
+      const slug = questionSlug(problem);
+      const definition = problems[slug];
       if (!definition) continue;
       const link = document.createElement('a');
       link.href = workspaceHref(problem);
       const name = document.createElement('strong');
       name.textContent = problem.name;
       const pattern = document.createElement('span');
-      pattern.textContent = definition.pattern;
+      pattern.textContent = DsaLessons.get(slug) ? `${definition.pattern} · Guided lesson` : definition.pattern;
       link.append(name, pattern);
       cards.append(link);
     }
@@ -2187,12 +2302,16 @@ function selectProblemSearchResult(ref) {
   const { problem } = entry;
   document.getElementById('problem-search-input').setAttribute('aria-expanded', 'false');
   document.getElementById('problem-search-dialog').close();
-  if (problemSearchMode === 'plan') {
+  openSelectedProblem(problem, problemSearchMode);
+}
+
+function openSelectedProblem(problem, mode) {
+  if (mode === 'plan') {
     addPlannedProblem(questionId(problem));
     switchTab('today');
     return;
   }
-  if (problemSearchMode === 'solve') {
+  if (mode === 'solve') {
     openProgressDialog(questionId(problem), 'solve');
     return;
   }
@@ -2212,14 +2331,16 @@ function renderProblemSearchResults() {
     results.appendChild(prompt);
     return;
   }
+  const parsed = DsaCustomProblems.parseProblemLink(document.getElementById('problem-search-input').value);
   const matches = allQuestionEntries().filter(({ pattern, problem }) =>
-    problem.name.toLowerCase().includes(query) || pattern.name.toLowerCase().includes(query)
+    parsed ? DsaCustomProblems.parseProblemLink(problem.url)?.url === parsed.url
+      : matchesProblemDetails(problem, query) || pattern.name.toLowerCase().includes(query)
   ).slice(0, 60);
   if (!matches.length) {
     document.getElementById('problem-search-input').setAttribute('aria-expanded', 'false');
     const empty = document.createElement('p');
     empty.className = 'problem-search-empty';
-    empty.textContent = 'No matching problems.';
+    empty.textContent = 'No matching problems. You can add one using its link.';
     results.appendChild(empty);
     return;
   }
@@ -2233,7 +2354,7 @@ function renderProblemSearchResults() {
     const title = document.createElement('strong');
     title.textContent = problem.name;
     const detail = document.createElement('span');
-    detail.textContent = `${pattern.name} · ${problem.d === 'E' ? 'Easy' : problem.d === 'M' ? 'Medium' : 'Hard'}`;
+    detail.textContent = `${problem.platform ? customProblemDetails(problem) : pattern.name} · ${DsaCustomProblems.difficulties[problem.d]}`;
     button.append(title, detail);
     button.addEventListener('click', () => selectProblemSearchResult(ref));
     button.addEventListener('keydown', event => {
@@ -2261,6 +2382,174 @@ function openProblemSearch(mode = 'navigate') {
   document.getElementById('problem-search-dialog').showModal();
   document.getElementById('problem-search-input').focus();
 }
+
+const customDialog = document.getElementById('custom-problem-dialog');
+const customForm = document.getElementById('custom-problem-form');
+const customField = name => customForm.elements.namedItem(name);
+const customStatus = document.getElementById('custom-problem-status');
+const customError = document.getElementById('custom-problem-error');
+const customExistingButton = document.getElementById('custom-problem-existing');
+let customProblemMode = 'navigate';
+let returnToProblemSearch = false;
+let activeMetadataRequest = null;
+let currentCustomLink = '';
+let lastLookup = '';
+let customRating;
+const autofilledFields = new Map();
+
+function updateCustomProblemFields() {
+  const parsed = DsaCustomProblems.parseProblemLink(customField('link').value);
+  const nextLink = parsed?.url || '';
+  if (nextLink !== currentCustomLink) {
+    activeMetadataRequest?.abort();
+    activeMetadataRequest = null;
+    lastLookup = '';
+    for (const [name, value] of autofilledFields) {
+      if (customField(name).value === value) customField(name).value = '';
+    }
+    autofilledFields.clear();
+    customRating = undefined;
+    currentCustomLink = nextLink;
+    customStatus.textContent = '';
+    customExistingButton.hidden = true;
+  }
+  if (parsed) customField('platform').value = parsed.platform;
+  const platform = customField('platform').value;
+  const number = customField('number');
+  document.getElementById('custom-problem-number-field').hidden = !['leetcode', 'codeforces'].includes(platform);
+  document.getElementById('custom-problem-number-label').textContent = platform === 'codeforces' ? 'Contest problem ID' : 'LeetCode problem number';
+  number.required = platform === 'leetcode';
+  number.readOnly = platform === 'codeforces';
+  number.inputMode = platform === 'leetcode' ? 'numeric' : 'text';
+  if (platform === 'codeforces') number.value = parsed?.number ?? '';
+  customError.textContent = '';
+  return parsed;
+}
+
+function existingProblemByLink(link) {
+  return allQuestionEntries().find(({ problem }) => DsaCustomProblems.parseProblemLink(problem.url)?.url === link.url)?.problem;
+}
+
+function fillCustomProblemField(name, value) {
+  if (!value) return;
+  const field = customField(name);
+  if (!field.value || field.value === autofilledFields.get(name)) {
+    field.value = String(value).slice(0, field.maxLength > 0 ? field.maxLength : undefined);
+    autofilledFields.set(name, field.value);
+  }
+}
+
+async function lookupCustomProblem(force = false) {
+  const parsed = updateCustomProblemFields();
+  if (!parsed) {
+    if (force) customError.textContent = 'Enter a LeetCode, HackerRank, or Codeforces problem link.';
+    return;
+  }
+  if (parsed.url === lastLookup && (!force || activeMetadataRequest)) return;
+  lastLookup = parsed.url;
+  activeMetadataRequest?.abort();
+  if (existingProblemByLink(parsed)) {
+    customStatus.textContent = 'This problem is already in your library.';
+    customExistingButton.hidden = false;
+    return;
+  }
+  const request = new AbortController();
+  activeMetadataRequest = request;
+  fillCustomProblemField('name', parsed.suggestedTitle);
+  customStatus.textContent = `Looking up ${DsaCustomProblems.platforms[parsed.platform]} details…`;
+  try {
+    const response = await fetch(`/api/problem-metadata?url=${encodeURIComponent(parsed.url)}`, {
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(6500)]),
+    });
+    const { metadata = {} } = await readApiResponse(response);
+    if (activeMetadataRequest !== request || !customDialog.open) return;
+    fillCustomProblemField('name', metadata.title);
+    fillCustomProblemField('difficulty', metadata.difficulty);
+    fillCustomProblemField('topic', metadata.topic);
+    if (parsed.platform === 'leetcode') fillCustomProblemField('number', metadata.number);
+    customRating = parsed.platform === 'codeforces' ? metadata.rating : undefined;
+    const rating = customRating ? `Codeforces rating: ${customRating}. ` : '';
+    const missing = !customField('name').value || !customField('topic').value || !customField('difficulty').value ||
+      (parsed.platform === 'leetcode' && !customField('number').value);
+    customStatus.textContent = rating + (missing ? 'Check the suggested details and fill in the remaining fields.' : 'Review the details before saving.');
+  } catch {
+    if (activeMetadataRequest === request && customDialog.open) {
+      customStatus.textContent = 'Lookup is unavailable. You can fill in the details manually.';
+    }
+  } finally {
+    if (activeMetadataRequest === request) activeMetadataRequest = null;
+  }
+}
+
+function openCustomProblem(mode = 'navigate', fromSearch = false) {
+  customProblemMode = mode;
+  returnToProblemSearch = fromSearch;
+  customForm.reset();
+  activeMetadataRequest?.abort();
+  activeMetadataRequest = null;
+  currentCustomLink = lastLookup = '';
+  customRating = undefined;
+  autofilledFields.clear();
+  customStatus.textContent = '';
+  customExistingButton.hidden = true;
+  const query = fromSearch ? document.getElementById('problem-search-input').value.trim() : '';
+  if (fromSearch) document.getElementById('problem-search-dialog').close();
+  if (/^https?:\/\//i.test(query)) customField('link').value = query;
+  else customField('name').value = query.slice(0, 160);
+  document.getElementById('custom-problem-save-and-log').hidden = mode !== 'navigate';
+  document.getElementById('custom-problem-save').textContent = mode === 'solve' ? 'Save and log solve'
+    : mode === 'plan' ? 'Save and add to today' : 'Save problem';
+  updateCustomProblemFields();
+  customDialog.showModal();
+  customField('link').focus();
+  if (customField('link').value) void lookupCustomProblem();
+}
+
+function closeCustomProblem(restoreSearch) {
+  activeMetadataRequest?.abort();
+  activeMetadataRequest = null;
+  customDialog.close();
+  if (restoreSearch && returnToProblemSearch) {
+    document.getElementById('problem-search-dialog').showModal();
+    document.getElementById('problem-search-input').focus();
+  }
+}
+
+document.querySelectorAll('[data-add-custom-problem]').forEach(button => button.addEventListener('click', () => openCustomProblem()));
+document.getElementById('problem-search-add').addEventListener('click', () => openCustomProblem(problemSearchMode, true));
+document.getElementById('custom-problem-lookup').addEventListener('click', () => void lookupCustomProblem(true));
+customExistingButton.addEventListener('click', () => {
+  const parsed = DsaCustomProblems.parseProblemLink(customField('link').value);
+  const existing = parsed && existingProblemByLink(parsed);
+  if (!existing) return;
+  closeCustomProblem(false);
+  openSelectedProblem(existing, customProblemMode);
+});
+document.getElementById('custom-problem-cancel').addEventListener('click', () => closeCustomProblem(true));
+customDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeCustomProblem(true);
+});
+customField('platform').addEventListener('change', updateCustomProblemFields);
+customField('link').addEventListener('input', updateCustomProblemFields);
+customField('link').addEventListener('change', () => void lookupCustomProblem());
+customForm.addEventListener('submit', event => {
+  event.preventDefault();
+  try {
+    const fields = Object.fromEntries(new FormData(customForm));
+    const parsed = DsaCustomProblems.parseProblemLink(fields.link);
+    if (!parsed || parsed.platform !== fields.platform) throw new Error('Enter a problem link from the selected platform.');
+    const existing = existingProblemByLink(parsed);
+    const problem = existing || saveCustomProblem(DsaCustomProblems.makeCustomProblem({ ...fields, rating: customRating }));
+    const mode = event.submitter?.value === 'solve' ? 'solve' : customProblemMode;
+    closeCustomProblem(false);
+    if (existing) toast('This problem is already in your library.');
+    else if (mode !== 'plan') toast('Problem saved.');
+    openSelectedProblem(problem, mode);
+  } catch (error) {
+    customError.textContent = error.message;
+  }
+});
 
 function startAnimationForQuestion(ref = '') {
   const match = ref ? getQuestionFromRef(ref) : null;
@@ -2336,6 +2625,8 @@ function currentCloudState() {
     dailyPracticePlan: loadDailyPracticePlan(),
     topicStudyContent,
     questionNotes,
+    lessonProgress,
+    customProblems,
   };
 }
 
@@ -2350,9 +2641,17 @@ function activateLocalSyncAccount(username) {
     localStorage.removeItem(DAILY_PRACTICE_PLAN_KEY);
     localStorage.removeItem(TOPIC_STUDY_KEY);
     localStorage.removeItem(QUESTION_NOTES_KEY);
+    localStorage.removeItem(LESSON_PROGRESS_KEY);
+    localStorage.removeItem(CUSTOM_PROBLEMS_KEY);
     questionProgress = {};
     topicStudyContent = {};
     questionNotes = {};
+    lessonProgress = {};
+    if (Object.keys(customProblems).length) {
+      customProblems = {};
+      refreshCustomProblemCatalog();
+      if (currentLearningSlug.startsWith('custom-')) renderLearningRoute();
+    }
   }
   localStorage.setItem(SYNC_ACCOUNT_KEY, username);
 }
@@ -2393,7 +2692,9 @@ function mergeCloudStates(remote, local) {
   for (const [id, note] of Object.entries(local.questionNotes || {})) {
     if (!questionNotes[id] || note.updatedAt >= questionNotes[id].updatedAt) questionNotes[id] = note;
   }
-  return { questionProgress, animations: [...animationsById.values()], deletedAnimationIds: [...deletedAnimationIds], dailyStudyLog, dailyPracticePlan, topicStudyContent, questionNotes };
+  const lessonProgress = DsaLessons.mergeLessonProgress(remote.lessonProgress, local.lessonProgress);
+  const customProblems = DsaCustomProblems.mergeCustomProblems(remote.customProblems, local.customProblems);
+  return { questionProgress, animations: [...animationsById.values()], deletedAnimationIds: [...deletedAnimationIds], dailyStudyLog, dailyPracticePlan, topicStudyContent, questionNotes, lessonProgress, customProblems };
 }
 
 function stableJson(value) {
@@ -2415,10 +2716,17 @@ function applyCloudState(state) {
   localStorage.setItem(TOPIC_STUDY_KEY, JSON.stringify(topicStudyContent));
   questionNotes = state.questionNotes || {};
   localStorage.setItem(QUESTION_NOTES_KEY, JSON.stringify(questionNotes));
+  lessonProgress = state.lessonProgress || {};
+  localStorage.setItem(LESSON_PROGRESS_KEY, JSON.stringify(lessonProgress));
+  const nextCustomProblems = DsaCustomProblems.mergeCustomProblems(customProblems, state.customProblems);
+  const catalogChanged = stableJson(nextCustomProblems) !== stableJson(customProblems);
+  customProblems = nextCustomProblems;
+  localStorage.setItem(CUSTOM_PROBLEMS_KEY, JSON.stringify(customProblems));
   const badge = document.getElementById('anim-tab-count');
   if (badge) badge.textContent = (state.animations || []).length;
   animationMatchCache = null;
-  refreshQuestionProgress();
+  if (catalogChanged) refreshCustomProblemCatalog();
+  else refreshQuestionProgress();
   renderAnimCollection();
   refreshQuestionAnimationButtons();
 }
@@ -2606,6 +2914,7 @@ setInterval(() => {
 // ══════════════════════════════════════════════════════════════
 // BOOT
 // ══════════════════════════════════════════════════════════════
+prepareCustomProblemCatalog();
 fillQuestionOptions();
 buildMistakeOptions();
 updateQuestionMatchNote(null);

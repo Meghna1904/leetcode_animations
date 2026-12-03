@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripTypeScriptTypes } from "node:module";
+import problemMetadata from "./api/problem-metadata.js";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const port = Number(process.env.PORT || 4173);
@@ -20,6 +21,7 @@ const publicRoot = resolve(root, "public");
 createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url || "/", "http://localhost").pathname);
+    if (pathname === "/api/problem-metadata") return await problemMetadata(request, response);
     const relativePath = pathname === "/" ? "index.html" : pathname.slice(1);
     let absolutePath = resolve(root, relativePath);
     if (!absolutePath.startsWith(root + sep) && absolutePath !== resolve(root, "index.html")) {

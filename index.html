@@ -70,6 +70,12 @@
      PATTERNS VIEW
 ═══════════════════════════════════════════════════════════════ -->
 <div id="view-patterns" class="view">
+  <main class="patterns-page">
+    <header class="patterns-heading">
+      <div class="review-kicker">PATTERN LIBRARY</div>
+      <h1>Patterns</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-add-custom-problem>Add problem</button>
+    </header>
 
   <!-- Controls -->
   <div id="pat-controls">
@@ -113,6 +119,7 @@
   <div id="pat-grid"></div>
 
   <div class="pat-empty" id="pat-empty">no results</div>
+  </main>
 </div>
 
 <div id="view-topics" class="view">
@@ -120,6 +127,7 @@
     <header class="topics-heading">
       <div class="review-kicker">TOPIC MASTERY</div>
       <h1>Topics</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-add-custom-problem>Add problem</button>
       <p>Choose a topic tab, then expand a pattern to see its difficulty targets and remaining problems.</p>
     </header>
     <div class="topic-toolbar" aria-label="Filter topics and problems">
@@ -179,7 +187,7 @@
       <button type="button" class="btn btn-accent btn-sm" id="btn-add-animation">+ Add animation</button>
     </div>
     <section class="learning-library" aria-labelledby="learning-library-heading">
-      <h2 id="learning-library-heading">Built-in visualizations</h2>
+      <h2 id="learning-library-heading">Built-in lessons and visualizations</h2>
       <div id="learning-library-list" class="learning-library-list"></div>
     </section>
     <div id="anim-grid"></div>
@@ -312,12 +320,57 @@
   <form id="problem-search-form">
     <div class="review-kicker" id="problem-search-kicker">FIND A PROBLEM</div>
     <h2 id="problem-search-title">Search problems</h2>
-    <label for="problem-search-input">Problem or pattern name</label>
-    <input id="problem-search-input" type="search" autocomplete="off" aria-autocomplete="list" aria-controls="problem-search-results" aria-expanded="false" placeholder="Start typing a problem name…">
+    <label for="problem-search-input">Problem name, topic, or link</label>
+    <input id="problem-search-input" type="search" autocomplete="off" aria-autocomplete="list" aria-controls="problem-search-results" aria-expanded="false" placeholder="Search the library or paste a link">
     <p class="problem-search-hint">Shortcut: / or Ctrl/⌘ K</p>
     <div id="problem-search-results" class="problem-search-results" role="listbox" aria-label="Problem search results"></div>
     <div class="progress-dialog-actions">
+      <button type="button" class="btn btn-ghost btn-sm" id="problem-search-add">Add a custom problem</button>
       <button type="button" class="fbtn" id="problem-search-cancel">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="custom-problem-dialog" class="progress-dialog custom-problem-dialog" aria-labelledby="custom-problem-title">
+  <form id="custom-problem-form">
+    <h2 id="custom-problem-title">Add a custom problem</h2>
+    <label for="custom-problem-link">Problem link</label>
+    <div class="custom-link-row">
+      <input id="custom-problem-link" name="link" type="url" maxlength="480" placeholder="https://leetcode.com/problems/…" required>
+      <button type="button" class="btn btn-ghost btn-sm" id="custom-problem-lookup">Look up details</button>
+    </div>
+    <p id="custom-problem-status" class="custom-problem-status" role="status"></p>
+    <button type="button" class="btn btn-ghost btn-sm" id="custom-problem-existing" hidden>Use existing problem</button>
+    <label for="custom-problem-platform">Coding platform</label>
+    <select id="custom-problem-platform" name="platform" required>
+      <option value="">Choose a platform</option>
+      <option value="leetcode">LeetCode</option>
+      <option value="hackerrank">HackerRank</option>
+      <option value="codeforces">Codeforces</option>
+    </select>
+    <label for="custom-problem-name">Problem title</label>
+    <input id="custom-problem-name" name="name" type="text" maxlength="160" required>
+    <div class="custom-problem-fields">
+      <label for="custom-problem-difficulty">Problem difficulty
+        <select id="custom-problem-difficulty" name="difficulty" required>
+          <option value="">Choose a difficulty</option>
+          <option value="E">Easy</option>
+          <option value="M">Medium</option>
+          <option value="H">Hard</option>
+        </select>
+      </label>
+      <label for="custom-problem-number" id="custom-problem-number-field" hidden><span id="custom-problem-number-label">Problem number</span>
+        <input id="custom-problem-number" name="number" type="text" maxlength="12">
+      </label>
+    </div>
+    <label for="custom-problem-topic">Topic
+      <input id="custom-problem-topic" name="topic" type="text" maxlength="100" placeholder="e.g. Arrays or Dynamic Programming" required>
+    </label>
+    <p id="custom-problem-error" class="custom-problem-error" role="alert"></p>
+    <div class="progress-dialog-actions custom-problem-actions">
+      <button type="button" class="fbtn" id="custom-problem-cancel">Cancel</button>
+      <button type="submit" class="btn btn-accent btn-sm" value="save" id="custom-problem-save">Save problem</button>
+      <button type="submit" class="btn btn-ghost btn-sm" value="solve" id="custom-problem-save-and-log">Save and log solve</button>
     </div>
   </form>
 </dialog>
@@ -383,7 +436,7 @@
 <script src="/patterns-data.js"></script>
 <script src="/learning-engines.js"></script>
 <script src="/learning-workspace.js"></script>
-<script src="/app.js"></script>
+<script type="module" src="/src/lessons/index.ts"></script>
 </body>
 </html>
 

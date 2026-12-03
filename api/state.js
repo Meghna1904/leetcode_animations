@@ -1,8 +1,10 @@
 import { getDatabase } from './_lib/database.js';
 import { hasForeignOrigin, sessionUserId, parseJsonBody } from './_lib/session.js';
+import { mergeLessonProgress, validLessonProgress } from '../shared/lesson-progress.js';
+import { mergeCustomProblems, validCustomProblems } from '../shared/custom-problems.js';
 
 const MAX_STATE_BYTES = 4 * 1024 * 1024;
-const EMPTY_STATE = { questionProgress: {}, animations: [], deletedAnimationIds: [], dailyStudyLog: {}, dailyPracticePlan: {}, topicStudyContent: {}, questionNotes: {} };
+const EMPTY_STATE = { questionProgress: {}, animations: [], deletedAnimationIds: [], dailyStudyLog: {}, dailyPracticePlan: {}, topicStudyContent: {}, questionNotes: {}, lessonProgress: {}, customProblems: {} };
 const BUILTIN_MISTAKE_TYPES = ['concept', 'edge-case', 'complexity', 'implementation', 'misread'];
 let schemaReady;
 
@@ -117,6 +119,7 @@ function validQuestionNotes(notes) {
 
 function validateState(value) {
   if (!isObject(value) || !validProgress(value.questionProgress) || !validAnimations(value.animations) || !validDailyStudyLog(value.dailyStudyLog) || !validDailyPracticePlan(value.dailyPracticePlan) || !validTopicStudyContent(value.topicStudyContent) || !validQuestionNotes(value.questionNotes)) return false;
+  if (!validLessonProgress(value.lessonProgress) || !validCustomProblems(value.customProblems)) return false;
   const validDeletedIds = value.deletedAnimationIds === undefined ||
     (Array.isArray(value.deletedAnimationIds) && value.deletedAnimationIds.length <= 10000 && value.deletedAnimationIds.every(id => typeof id === 'string'));
   return validDeletedIds;
@@ -168,6 +171,8 @@ function mergeState(current, incoming) {
     dailyPracticePlan,
     topicStudyContent,
     questionNotes,
+    lessonProgress: mergeLessonProgress(current?.lessonProgress, incoming.lessonProgress),
+    customProblems: mergeCustomProblems(current?.customProblems, incoming.customProblems),
   };
 }
 
@@ -200,15 +205,21 @@ export default async function handler(req, res) {
     }
     if (!validateState(body.state)) return res.status(400).json({ error: 'The sync data is invalid.' });
 
-    const rows = await sql`SELECT state FROM dsa_hub_user_sync_state WHERE id = ${userId} LIMIT 1`;
-    const merged = mergeState(rows[0]?.state || EMPTY_STATE, body.state);
-    const saved = await sql`
-      INSERT INTO dsa_hub_user_sync_state (id, state, updated_at)
-      VALUES (${userId}, ${JSON.stringify(merged)}::jsonb, now())
-      ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()
-      RETURNING state, updated_at
-    `;
-    return sendState(res, saved[0].state, saved[0].updated_at);
+    // Retry the merge if another device updated the row after our read.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const [row] = await sql`SELECT state FROM dsa_hub_user_sync_state WHERE id = ${userId} LIMIT 1`;
+      const merged = mergeState(row?.state || EMPTY_STATE, body.state);
+      const previous = row ? JSON.stringify(row.state) : null;
+      const [saved] = await sql`
+        INSERT INTO dsa_hub_user_sync_state (id, state, updated_at)
+        VALUES (${userId}, ${JSON.stringify(merged)}::jsonb, now())
+        ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()
+        WHERE dsa_hub_user_sync_state.state = ${previous}::jsonb
+        RETURNING state, updated_at
+      `;
+      if (saved) return sendState(res, saved.state, saved.updated_at);
+    }
+    return res.status(409).json({ error: 'Another device is syncing. Retry to save your local changes.' });
   } catch (error) {
     console.error('Cloud sync request failed:', error);
     return res.status(500).json({ error: 'Could not reach the sync database.' });
